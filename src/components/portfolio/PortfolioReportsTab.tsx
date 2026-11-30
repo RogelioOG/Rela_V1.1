@@ -93,7 +93,8 @@ function isAllowedPaymentPlanStatus(status?: string | null): boolean {
 
 function extractOwnerDetails(
   u: any,
-  tpMap: Map<string, ThirdPartyOption>
+  tpMap: Map<string, ThirdPartyOption>,
+  tpList: ThirdPartyOption[] = []
 ): {
   names: string[];
   documents: string[];
@@ -107,7 +108,7 @@ function extractOwnerDetails(
 
   const pushUnique = (arr: string[], val?: string | null) => {
     const clean = String(val || '').trim();
-    if (!clean) return;
+    if (!clean || clean === '—' || clean.toLowerCase() === 'null') return;
     if (!arr.some(existing => existing.toLowerCase() === clean.toLowerCase())) {
       arr.push(clean);
     }
@@ -123,12 +124,68 @@ function extractOwnerDetails(
       .forEach(part => pushUnique(names, part));
   };
 
+  const pickEmailFromRecord = (rec: any) => {
+    if (!rec || typeof rec !== 'object') return;
+    const candidates = [
+      rec.email,
+      rec.owner_email,
+      rec.secondary_owner_email,
+      rec.co_owner_email,
+      rec.contact_email,
+      rec.correo,
+      rec.correo_electronico,
+      rec.mail,
+      rec.e_mail,
+      rec.owner_mail,
+      rec.contact_info?.email,
+      rec.contact_info?.correo,
+      rec.metadata?.email,
+      rec.metadata?.correo,
+    ];
+    candidates.forEach(val => pushUnique(emails, val));
+  };
+
+  const pickPhoneFromRecord = (rec: any) => {
+    if (!rec || typeof rec !== 'object') return;
+    const candidates = [
+      rec.phone,
+      rec.mobile,
+      rec.owner_phone,
+      rec.secondary_owner_phone,
+      rec.co_owner_phone,
+      rec.telefono,
+      rec.celular,
+      rec.contact_phone,
+      rec.contact_info?.phone,
+      rec.contact_info?.mobile,
+      rec.metadata?.phone,
+    ];
+    candidates.forEach(val => pushUnique(phones, val));
+  };
+
+  const pickDocFromRecord = (rec: any) => {
+    if (!rec || typeof rec !== 'object') return;
+    const candidates = [
+      rec.document_number,
+      rec.document,
+      rec.identification,
+      rec.owner_document,
+      rec.secondary_owner_document,
+      rec.co_owner_document,
+      rec.nit,
+      rec.cedula,
+    ];
+    candidates.forEach(val => pushUnique(documents, val));
+  };
+
   if (u?.third_party_id) {
     const tp = tpMap.get(String(u.third_party_id));
-    if (tp?.name) pushSplitNames(tp.name);
-    if (tp?.document_number) pushUnique(documents, tp.document_number);
-    if (tp?.phone) pushUnique(phones, tp.phone);
-    if (tp?.email) pushUnique(emails, tp.email);
+    if (tp) {
+      if (tp.name) pushSplitNames(tp.name);
+      pickDocFromRecord(tp);
+      pickPhoneFromRecord(tp);
+      pickEmailFromRecord(tp);
+    }
   }
 
   if (Array.isArray(u?.owners) && u.owners.length > 0) {
@@ -138,12 +195,14 @@ function extractOwnerDetails(
       } else if (own && typeof own === 'object') {
         const linkedTp = own.third_party_id ? tpMap.get(String(own.third_party_id)) : undefined;
         pushSplitNames(own.name || own.full_name || linkedTp?.name);
-        pushUnique(
-          documents,
-          own.document_number || own.document || own.identification || linkedTp?.document_number
-        );
-        pushUnique(phones, own.phone || own.mobile || linkedTp?.phone);
-        pushUnique(emails, own.email || linkedTp?.email);
+        pickDocFromRecord(own);
+        pickPhoneFromRecord(own);
+        pickEmailFromRecord(own);
+        if (linkedTp) {
+          pickDocFromRecord(linkedTp);
+          pickPhoneFromRecord(linkedTp);
+          pickEmailFromRecord(linkedTp);
+        }
       }
     });
   }
@@ -154,7 +213,12 @@ function extractOwnerDetails(
   if (Array.isArray(u?.secondary_owners)) {
     u.secondary_owners.forEach((n: any) => {
       if (typeof n === 'string') pushSplitNames(n);
-      else if (n?.name) pushSplitNames(n.name);
+      else if (n && typeof n === 'object') {
+        pushSplitNames(n.name || n.full_name);
+        pickDocFromRecord(n);
+        pickPhoneFromRecord(n);
+        pickEmailFromRecord(n);
+      }
     });
   }
 
@@ -162,46 +226,33 @@ function extractOwnerDetails(
   if (u?.secondary_owner_name) pushSplitNames(u.secondary_owner_name);
   if (u?.co_owner_name) pushSplitNames(u.co_owner_name);
 
-  if (u?.owner_document) pushUnique(documents, u.owner_document);
-  if (u?.secondary_owner_document) pushUnique(documents, u.secondary_owner_document);
-  if (u?.owner_phone) pushUnique(phones, u.owner_phone);
-  if (u?.secondary_owner_phone) pushUnique(phones, u.secondary_owner_phone);
-  if (u?.owner_email) pushUnique(emails, u.owner_email);
-  if (u?.secondary_owner_email) pushUnique(emails, u.secondary_owner_email);
+  pickDocFromRecord(u);
+  pickPhoneFromRecord(u);
+  pickEmailFromRecord(u);
+
+  if (emails.length === 0 && names.length > 0 && tpList.length > 0) {
+    names.forEach(ownerN => {
+      const matchedTp = tpList.find(
+        tp => String(tp.name || '').trim().toLowerCase() === ownerN.toLowerCase()
+      );
+      if (matchedTp) {
+        pickEmailFromRecord(matchedTp);
+        pickPhoneFromRecord(matchedTp);
+        pickDocFromRecord(matchedTp);
+      }
+    });
+  }
 
   return { names, documents, phones, emails };
 }
 
 function formatOwnerNamesSlash(
   u: any,
-  tpMap: Map<string, ThirdPartyOption>
+  tpMap: Map<string, ThirdPartyOption>,
+  tpList: ThirdPartyOption[] = []
 ): string {
-  const { names } = extractOwnerDetails(u, tpMap);
+  const { names } = extractOwnerDetails(u, tpMap, tpList);
   return names.length > 0 ? names.join(' / ') : '—';
-}
-
-function formatOwnerDocsSlash(
-  u: any,
-  tpMap: Map<string, ThirdPartyOption>
-): string {
-  const { documents } = extractOwnerDetails(u, tpMap);
-  return documents.length > 0 ? documents.join(' / ') : '—';
-}
-
-function formatOwnerPhonesSlash(
-  u: any,
-  tpMap: Map<string, ThirdPartyOption>
-): string {
-  const { phones } = extractOwnerDetails(u, tpMap);
-  return phones.length > 0 ? phones.join(' / ') : '—';
-}
-
-function formatOwnerEmailsSlash(
-  u: any,
-  tpMap: Map<string, ThirdPartyOption>
-): string {
-  const { emails } = extractOwnerDetails(u, tpMap);
-  return emails.length > 0 ? emails.join(' / ') : '—';
 }
 
 function daysPastDue(dueDateStr: string | null | undefined, cutoffDateStr: string): number {
@@ -312,13 +363,13 @@ export function PortfolioReportsTab() {
   const [onlyAdvancesInConcept, setOnlyAdvancesInConcept] = useState<boolean>(false);
   const [sortReceiptsByDate, setSortReceiptsByDate] = useState<boolean>(false);
 
-  // Opciones de Paz y Salvo
   const [pazYSalvoGeneralInfo, setPazYSalvoGeneralInfo] = useState<string>('');
   const [pazYSalvoPurpose, setPazYSalvoPurpose] = useState<string>('');
   const [pazYSalvoCity, setPazYSalvoCity] = useState<string>('Cali');
-  const [pazYSalvoSigner, setPazYSalvoSigner] = useState<string>('Administración / Representación Legal');
+  const [pazYSalvoSigner, setPazYSalvoSigner] = useState<string>(
+    'Administración / Representación Legal'
+  );
 
-  // Opciones de Cartera Morosa
   const [showDelinquencyContact, setShowDelinquencyContact] = useState<boolean>(true);
   const [includeCompliantOrFinishedPlans, setIncludeCompliantOrFinishedPlans] =
     useState<boolean>(false);
@@ -562,9 +613,6 @@ export function PortfolioReportsTab() {
     return m;
   }, [receiptAllocations]);
 
-  // Acuerdos de pago por unidad:
-  // - allowedPlanByUnit: solo estados "En cumplimiento" o "Finalizado"
-  // - anyPlanByUnit: cualquier acuerdo de pago activo/registrado en la unidad
   const paymentPlanStateByUnit = useMemo(() => {
     const allowedPlanByUnit = new Map<string, string>();
     const anyPlanByUnit = new Map<string, string>();
@@ -719,7 +767,6 @@ export function PortfolioReportsTab() {
     ]
   );
 
-  // Motor unificado de partidas con cruces reales (facturas/cuotas + recibos + notas NC/ND/NT)
   const reconciledItemsByUnit = useMemo(() => {
     type ReconciledEntry = {
       id: string;
@@ -1646,7 +1693,7 @@ export function PortfolioReportsTab() {
         return {
           unitId: uid,
           unitLabel: unitLabelText(u),
-          ownerName: formatOwnerNamesSlash(u, tpMap),
+          ownerName: formatOwnerNamesSlash(u, tpMap, thirdParties),
           values,
           total,
           hasAdvance,
@@ -1691,6 +1738,7 @@ export function PortfolioReportsTab() {
     excludeAdvancesInConcept,
     onlyAdvancesInConcept,
     tpMap,
+    thirdParties,
   ]);
 
   // 4. Cartera por Edades + Totales
@@ -1743,7 +1791,7 @@ export function PortfolioReportsTab() {
         map.set(uid, {
           unitId: uid,
           unitLabel: unitLabelText(u),
-          ownerName: formatOwnerNamesSlash(u, tpMap),
+          ownerName: formatOwnerNamesSlash(u, tpMap, thirdParties),
           currentAmt,
           d1_30,
           d31_60,
@@ -1765,7 +1813,7 @@ export function PortfolioReportsTab() {
     };
 
     return { rows, totals };
-  }, [filteredUnits, reconciledItemsByUnit, effectiveCutoff, tpMap]);
+  }, [filteredUnits, reconciledItemsByUnit, effectiveCutoff, tpMap, thirdParties]);
 
   const byAgingRows = byAgingData.rows;
 
@@ -1822,7 +1870,7 @@ export function PortfolioReportsTab() {
           paymentDate: String(r.payment_date || '—'),
           accountingDate: String(r.accounting_date || '—'),
           unitLabel: unitLabelText(uObj),
-          ownerName: formatOwnerNamesSlash(uObj, tpMap),
+          ownerName: formatOwnerNamesSlash(uObj, tpMap, thirdParties),
           paymentMethod: r.payment_method_id
             ? pmMap.get(String(r.payment_method_id)) || '—'
             : '—',
@@ -1894,6 +1942,7 @@ export function PortfolioReportsTab() {
     isStatusAllowed,
     unitMap,
     tpMap,
+    thirdParties,
     pmMap,
     conceptMap,
     selectedConceptId,
@@ -1931,7 +1980,7 @@ export function PortfolioReportsTab() {
     return filteredUnits.map(u => {
       const b = balanceByUnit.get(String(u.id)) || { current: 0, overdue: 0, total: 0 };
       const isClear = b.total <= 0.01;
-      const details = extractOwnerDetails(u, tpMap);
+      const details = extractOwnerDetails(u, tpMap, thirdParties);
       return {
         unitId: String(u.id),
         unitRaw: u,
@@ -1946,7 +1995,7 @@ export function PortfolioReportsTab() {
         isClear,
       };
     });
-  }, [filteredUnits, reconciledItemsByUnit, effectiveCutoff, tpMap]);
+  }, [filteredUnits, reconciledItemsByUnit, effectiveCutoff, tpMap, thirdParties]);
 
   // 7. Relación de Notas NC / ND / NT
   const treasuryNotesRows = useMemo(() => {
@@ -1971,17 +2020,15 @@ export function PortfolioReportsTab() {
           date: String(n.accounting_date || n.application_date || '—'),
           period: String(n.period || '—'),
           unitLabel: unitLabelText(uObj),
-          ownerName: formatOwnerNamesSlash(uObj, tpMap),
+          ownerName: formatOwnerNamesSlash(uObj, tpMap, thirdParties),
           totalAmount: roundMoney(Number(n.total_amount || 0)),
           status: String(n.status || 'contabilizado'),
           description: String(n.description || ''),
         };
       });
-  }, [notes, noteLines, allowedUnitIds, isDateAllowed, isStatusAllowed, unitMap, tpMap]);
+  }, [notes, noteLines, allowedUnitIds, isDateAllowed, isStatusAllowed, unitMap, tpMap, thirdParties]);
 
   // 8. Cartera Morosa
-  // Si includeCompliantOrFinishedPlans está activo, incluye unidades con acuerdo de pago
-  // SOLO si su estado es "En cumplimiento" o "Finalizado".
   const delinquencyRows = useMemo(() => {
     const map = new Map<
       string,
@@ -2014,17 +2061,9 @@ export function PortfolioReportsTab() {
       });
 
       const allowedPlanLabel = paymentPlanStateByUnit.allowedPlanByUnit.get(uid) || '';
-      const hasAnyPlan = paymentPlanStateByUnit.anyPlanByUnit.has(uid);
 
-      if (overdueBalance > 0) {
-        // Si tiene algún acuerdo de pago y NO está activada la opción de incluir En cumplimiento / Finalizado,
-        // o si tiene acuerdo pero no cumple En cumplimiento / Finalizado y no se pidió excluir solo los cumplidos:
-        // Cuando la opción está marcada, incluimos explícitamente los de acuerdo En cumplimiento / Finalizado.
-        if (hasAnyPlan && !allowedPlanLabel && !includeCompliantOrFinishedPlans) {
-          // sigue normal si está en mora sin acuerdo válido
-        }
-
-        const details = extractOwnerDetails(u, tpMap);
+      if (overdueBalance > 0 || (includeCompliantOrFinishedPlans && allowedPlanLabel)) {
+        const details = extractOwnerDetails(u, tpMap, thirdParties);
         map.set(uid, {
           unitId: uid,
           unitLabel: unitLabelText(u),
@@ -2036,19 +2075,6 @@ export function PortfolioReportsTab() {
           maxDaysPastDue,
           paymentPlanLabel: allowedPlanLabel,
         });
-      } else if (includeCompliantOrFinishedPlans && allowedPlanLabel) {
-        const details = extractOwnerDetails(u, tpMap);
-        map.set(uid, {
-          unitId: uid,
-          unitLabel: unitLabelText(u),
-          ownerNames: details.names.length > 0 ? details.names : ['—'],
-          ownerName: details.names.length > 0 ? details.names.join(' / ') : '—',
-          ownerPhone: details.phones.length > 0 ? details.phones.join(' / ') : '—',
-          ownerEmail: details.emails.length > 0 ? details.emails.join(' / ') : '—',
-          overdueBalance: 0,
-          maxDaysPastDue: 0,
-          paymentPlanLabel: allowedPlanLabel,
-        });
       }
     });
 
@@ -2058,6 +2084,7 @@ export function PortfolioReportsTab() {
     reconciledItemsByUnit,
     effectiveCutoff,
     tpMap,
+    thirdParties,
     paymentPlanStateByUnit,
     includeCompliantOrFinishedPlans,
   ]);
@@ -2477,7 +2504,7 @@ export function PortfolioReportsTab() {
     const reportTitle = activeTabObj ? activeTabObj.label.toUpperCase() : 'REPORTE DE CARTERA';
     const targetUnit = selectedUnitId ? unitMap.get(selectedUnitId) : null;
     const unitHeaderHtml = targetUnit
-      ? `<p style="margin:4px 0 0 0;font-size:12px;"><strong>Inmueble:</strong> ${escapeHtml(unitLabelText(targetUnit))} &nbsp;|&nbsp; <strong>Propietario(s):</strong> ${escapeHtml(formatOwnerNamesSlash(targetUnit, tpMap))}</p>`
+      ? `<p style="margin:4px 0 0 0;font-size:12px;"><strong>Inmueble:</strong> ${escapeHtml(unitLabelText(targetUnit))} &nbsp;|&nbsp; <strong>Propietario(s):</strong> ${escapeHtml(formatOwnerNamesSlash(targetUnit, tpMap, thirdParties))}</p>`
       : '';
 
     let tableHeaders: string[] = [];
@@ -3084,7 +3111,7 @@ export function PortfolioReportsTab() {
                 <div>
                   <span className="text-gray-500">PROPIETARIO: </span>
                   <strong className="text-gray-900">
-                    {formatOwnerNamesSlash(activeUnitObj, tpMap)}
+                    {formatOwnerNamesSlash(activeUnitObj, tpMap, thirdParties)}
                   </strong>
                 </div>
                 <div>
@@ -3192,7 +3219,7 @@ export function PortfolioReportsTab() {
                 <div>
                   <span className="text-gray-500">PROPIETARIO: </span>
                   <strong className="text-gray-900">
-                    {formatOwnerNamesSlash(activeUnitObj, tpMap)}
+                    {formatOwnerNamesSlash(activeUnitObj, tpMap, thirdParties)}
                   </strong>
                 </div>
               </div>
