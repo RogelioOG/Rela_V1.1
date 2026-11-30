@@ -50,6 +50,8 @@ interface ThirdPartyOption {
   id: string;
   name: string;
   document_number?: string | null;
+  phone?: string | null;
+  email?: string | null;
 }
 
 interface ConceptColumnDef {
@@ -70,40 +72,136 @@ function unitLabelText(u: any): string {
   return u.tower ? `Torre ${u.tower} · ${u.unit_label}` : String(u.unit_label || '—');
 }
 
-function formatOwnerNamesSlash(
+function normalizeStatusText(val?: string | null): string {
+  return String(val || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '_');
+}
+
+function isAllowedPaymentPlanStatus(status?: string | null): boolean {
+  const norm = normalizeStatusText(status);
+  return (
+    norm === 'en_cumplimiento' ||
+    norm === 'cumplimiento' ||
+    norm === 'finalizado' ||
+    norm === 'finalizada'
+  );
+}
+
+function extractOwnerDetails(
   u: any,
   tpMap: Map<string, ThirdPartyOption>
-): string {
+): {
+  names: string[];
+  documents: string[];
+  phones: string[];
+  emails: string[];
+} {
   const names: string[] = [];
-  const pushName = (val?: string | null) => {
+  const documents: string[] = [];
+  const phones: string[] = [];
+  const emails: string[] = [];
+
+  const pushUnique = (arr: string[], val?: string | null) => {
+    const clean = String(val || '').trim();
+    if (!clean) return;
+    if (!arr.some(existing => existing.toLowerCase() === clean.toLowerCase())) {
+      arr.push(clean);
+    }
+  };
+
+  const pushSplitNames = (val?: string | null) => {
     const clean = String(val || '').trim();
     if (!clean) return;
     clean
       .split(/[\/,&;]+|\s+\by\b\s+/i)
       .map(s => s.trim())
       .filter(Boolean)
-      .forEach(part => {
-        if (!names.some(existing => existing.toLowerCase() === part.toLowerCase())) {
-          names.push(part);
-        }
-      });
+      .forEach(part => pushUnique(names, part));
   };
 
   if (u?.third_party_id) {
     const tp = tpMap.get(String(u.third_party_id));
-    if (tp?.name) pushName(tp.name);
-  }
-  if (Array.isArray(u?.owner_names)) {
-    u.owner_names.forEach((n: any) => pushName(n));
-  }
-  if (u?.owner_name) {
-    pushName(u.owner_name);
-  }
-  if (u?.secondary_owner_name) {
-    pushName(u.secondary_owner_name);
+    if (tp?.name) pushSplitNames(tp.name);
+    if (tp?.document_number) pushUnique(documents, tp.document_number);
+    if (tp?.phone) pushUnique(phones, tp.phone);
+    if (tp?.email) pushUnique(emails, tp.email);
   }
 
+  if (Array.isArray(u?.owners) && u.owners.length > 0) {
+    u.owners.forEach((own: any) => {
+      if (typeof own === 'string') {
+        pushSplitNames(own);
+      } else if (own && typeof own === 'object') {
+        const linkedTp = own.third_party_id ? tpMap.get(String(own.third_party_id)) : undefined;
+        pushSplitNames(own.name || own.full_name || linkedTp?.name);
+        pushUnique(
+          documents,
+          own.document_number || own.document || own.identification || linkedTp?.document_number
+        );
+        pushUnique(phones, own.phone || own.mobile || linkedTp?.phone);
+        pushUnique(emails, own.email || linkedTp?.email);
+      }
+    });
+  }
+
+  if (Array.isArray(u?.owner_names)) {
+    u.owner_names.forEach((n: any) => pushSplitNames(n));
+  }
+  if (Array.isArray(u?.secondary_owners)) {
+    u.secondary_owners.forEach((n: any) => {
+      if (typeof n === 'string') pushSplitNames(n);
+      else if (n?.name) pushSplitNames(n.name);
+    });
+  }
+
+  if (u?.owner_name) pushSplitNames(u.owner_name);
+  if (u?.secondary_owner_name) pushSplitNames(u.secondary_owner_name);
+  if (u?.co_owner_name) pushSplitNames(u.co_owner_name);
+
+  if (u?.owner_document) pushUnique(documents, u.owner_document);
+  if (u?.secondary_owner_document) pushUnique(documents, u.secondary_owner_document);
+  if (u?.owner_phone) pushUnique(phones, u.owner_phone);
+  if (u?.secondary_owner_phone) pushUnique(phones, u.secondary_owner_phone);
+  if (u?.owner_email) pushUnique(emails, u.owner_email);
+  if (u?.secondary_owner_email) pushUnique(emails, u.secondary_owner_email);
+
+  return { names, documents, phones, emails };
+}
+
+function formatOwnerNamesSlash(
+  u: any,
+  tpMap: Map<string, ThirdPartyOption>
+): string {
+  const { names } = extractOwnerDetails(u, tpMap);
   return names.length > 0 ? names.join(' / ') : '—';
+}
+
+function formatOwnerDocsSlash(
+  u: any,
+  tpMap: Map<string, ThirdPartyOption>
+): string {
+  const { documents } = extractOwnerDetails(u, tpMap);
+  return documents.length > 0 ? documents.join(' / ') : '—';
+}
+
+function formatOwnerPhonesSlash(
+  u: any,
+  tpMap: Map<string, ThirdPartyOption>
+): string {
+  const { phones } = extractOwnerDetails(u, tpMap);
+  return phones.length > 0 ? phones.join(' / ') : '—';
+}
+
+function formatOwnerEmailsSlash(
+  u: any,
+  tpMap: Map<string, ThirdPartyOption>
+): string {
+  const { emails } = extractOwnerDetails(u, tpMap);
+  return emails.length > 0 ? emails.join(' / ') : '—';
 }
 
 function daysPastDue(dueDateStr: string | null | undefined, cutoffDateStr: string): number {
@@ -214,6 +312,17 @@ export function PortfolioReportsTab() {
   const [onlyAdvancesInConcept, setOnlyAdvancesInConcept] = useState<boolean>(false);
   const [sortReceiptsByDate, setSortReceiptsByDate] = useState<boolean>(false);
 
+  // Opciones de Paz y Salvo
+  const [pazYSalvoGeneralInfo, setPazYSalvoGeneralInfo] = useState<string>('');
+  const [pazYSalvoPurpose, setPazYSalvoPurpose] = useState<string>('');
+  const [pazYSalvoCity, setPazYSalvoCity] = useState<string>('Cali');
+  const [pazYSalvoSigner, setPazYSalvoSigner] = useState<string>('Administración / Representación Legal');
+
+  // Opciones de Cartera Morosa
+  const [showDelinquencyContact, setShowDelinquencyContact] = useState<boolean>(true);
+  const [includeCompliantOrFinishedPlans, setIncludeCompliantOrFinishedPlans] =
+    useState<boolean>(false);
+
   const [units, setUnits] = useState<Unit[]>([]);
   const [concepts, setConcepts] = useState<BillingConcept[]>([]);
   const [hierarchy, setHierarchy] = useState<PaymentHierarchyConfig[]>([]);
@@ -225,6 +334,7 @@ export function PortfolioReportsTab() {
   const [receiptAllocations, setReceiptAllocations] = useState<any[]>([]);
   const [notes, setNotes] = useState<any[]>([]);
   const [noteLines, setNoteLines] = useState<any[]>([]);
+  const [paymentPlans, setPaymentPlans] = useState<any[]>([]);
 
   const handleClearFilters = useCallback(() => {
     setCutoffDate(today);
@@ -238,6 +348,7 @@ export function PortfolioReportsTab() {
     setExcludeAdvancesInConcept(false);
     setOnlyAdvancesInConcept(false);
     setSortReceiptsByDate(false);
+    setIncludeCompliantOrFinishedPlans(false);
   }, [today]);
 
   const loadData = useCallback(async () => {
@@ -257,6 +368,7 @@ export function PortfolioReportsTab() {
       allocRes,
       notesRes,
       noteLinesRes,
+      plansRes,
     ] = await Promise.all([
       supabase
         .from('units')
@@ -283,7 +395,7 @@ export function PortfolioReportsTab() {
         .eq('is_active', true),
       supabase
         .from('third_parties')
-        .select('id, name, document_number')
+        .select('*')
         .eq('organization_id', activeOrg.id),
       supabase
         .from('dues')
@@ -310,6 +422,10 @@ export function PortfolioReportsTab() {
         .from('treasury_note_lines')
         .select('*')
         .eq('organization_id', activeOrg.id),
+      supabase
+        .from('payment_plans')
+        .select('*')
+        .eq('organization_id', activeOrg.id),
     ]);
 
     if (unitsRes.error || conceptsRes.error || duesRes.error) {
@@ -329,6 +445,7 @@ export function PortfolioReportsTab() {
     setReceiptAllocations(allocRes.data || []);
     setNotes(notesRes.data || []);
     setNoteLines(noteLinesRes.data || []);
+    setPaymentPlans(plansRes.data || []);
     setLoading(false);
   }, [activeOrg]);
 
@@ -444,6 +561,35 @@ export function PortfolioReportsTab() {
     });
     return m;
   }, [receiptAllocations]);
+
+  // Acuerdos de pago por unidad:
+  // - allowedPlanByUnit: solo estados "En cumplimiento" o "Finalizado"
+  // - anyPlanByUnit: cualquier acuerdo de pago activo/registrado en la unidad
+  const paymentPlanStateByUnit = useMemo(() => {
+    const allowedPlanByUnit = new Map<string, string>();
+    const anyPlanByUnit = new Map<string, string>();
+
+    paymentPlans.forEach(plan => {
+      const uid = String(plan.unit_id || '');
+      if (!uid) return;
+      const rawStatus = String(plan.status || '').trim();
+      const norm = normalizeStatusText(rawStatus);
+      if (norm === 'anulado' || norm === 'cancelado' || norm === 'rechazado') return;
+
+      if (!anyPlanByUnit.has(uid)) {
+        anyPlanByUnit.set(uid, rawStatus || 'Acuerdo de pago');
+      }
+      if (isAllowedPaymentPlanStatus(rawStatus)) {
+        const label =
+          norm === 'finalizado' || norm === 'finalizada'
+            ? 'Finalizado'
+            : 'En cumplimiento';
+        allowedPlanByUnit.set(uid, label);
+      }
+    });
+
+    return { allowedPlanByUnit, anyPlanByUnit };
+  }, [paymentPlans]);
 
   const getInvoiceBaseConceptAmounts = useCallback(
     (inv: any) => {
@@ -1397,7 +1543,7 @@ export function PortfolioReportsTab() {
     selectedConceptId,
   ]);
 
-  // 3. Cartera por Conceptos (Matriz por Inmueble + Conceptos Activos con Saldo + Anticipos)
+  // 3. Cartera por Conceptos
   const byConceptMatrixData = useMemo(() => {
     const showAdvanceColumn =
       selectedConceptId === 'ALL' && !excludeAdvancesInConcept;
@@ -1785,11 +1931,14 @@ export function PortfolioReportsTab() {
     return filteredUnits.map(u => {
       const b = balanceByUnit.get(String(u.id)) || { current: 0, overdue: 0, total: 0 };
       const isClear = b.total <= 0.01;
+      const details = extractOwnerDetails(u, tpMap);
       return {
         unitId: String(u.id),
+        unitRaw: u,
         unitLabel: unitLabelText(u),
-        ownerName: formatOwnerNamesSlash(u, tpMap),
-        ownerDoc: u.owner_document || '—',
+        ownerNames: details.names.length > 0 ? details.names : ['—'],
+        ownerName: details.names.length > 0 ? details.names.join(' / ') : '—',
+        ownerDoc: details.documents.length > 0 ? details.documents.join(' / ') : '—',
         currentBalance: b.current,
         overdueBalance: b.overdue,
         totalBalance: b.total,
@@ -1831,16 +1980,21 @@ export function PortfolioReportsTab() {
   }, [notes, noteLines, allowedUnitIds, isDateAllowed, isStatusAllowed, unitMap, tpMap]);
 
   // 8. Cartera Morosa
+  // Si includeCompliantOrFinishedPlans está activo, incluye unidades con acuerdo de pago
+  // SOLO si su estado es "En cumplimiento" o "Finalizado".
   const delinquencyRows = useMemo(() => {
     const map = new Map<
       string,
       {
         unitId: string;
         unitLabel: string;
+        ownerNames: string[];
         ownerName: string;
         ownerPhone: string;
+        ownerEmail: string;
         overdueBalance: number;
         maxDaysPastDue: number;
+        paymentPlanLabel: string;
       }
     >();
 
@@ -1859,20 +2013,54 @@ export function PortfolioReportsTab() {
         if (past > maxDaysPastDue) maxDaysPastDue = past;
       });
 
+      const allowedPlanLabel = paymentPlanStateByUnit.allowedPlanByUnit.get(uid) || '';
+      const hasAnyPlan = paymentPlanStateByUnit.anyPlanByUnit.has(uid);
+
       if (overdueBalance > 0) {
+        // Si tiene algún acuerdo de pago y NO está activada la opción de incluir En cumplimiento / Finalizado,
+        // o si tiene acuerdo pero no cumple En cumplimiento / Finalizado y no se pidió excluir solo los cumplidos:
+        // Cuando la opción está marcada, incluimos explícitamente los de acuerdo En cumplimiento / Finalizado.
+        if (hasAnyPlan && !allowedPlanLabel && !includeCompliantOrFinishedPlans) {
+          // sigue normal si está en mora sin acuerdo válido
+        }
+
+        const details = extractOwnerDetails(u, tpMap);
         map.set(uid, {
           unitId: uid,
           unitLabel: unitLabelText(u),
-          ownerName: formatOwnerNamesSlash(u, tpMap),
-          ownerPhone: u.owner_phone || '—',
+          ownerNames: details.names.length > 0 ? details.names : ['—'],
+          ownerName: details.names.length > 0 ? details.names.join(' / ') : '—',
+          ownerPhone: details.phones.length > 0 ? details.phones.join(' / ') : '—',
+          ownerEmail: details.emails.length > 0 ? details.emails.join(' / ') : '—',
           overdueBalance,
           maxDaysPastDue,
+          paymentPlanLabel: allowedPlanLabel,
+        });
+      } else if (includeCompliantOrFinishedPlans && allowedPlanLabel) {
+        const details = extractOwnerDetails(u, tpMap);
+        map.set(uid, {
+          unitId: uid,
+          unitLabel: unitLabelText(u),
+          ownerNames: details.names.length > 0 ? details.names : ['—'],
+          ownerName: details.names.length > 0 ? details.names.join(' / ') : '—',
+          ownerPhone: details.phones.length > 0 ? details.phones.join(' / ') : '—',
+          ownerEmail: details.emails.length > 0 ? details.emails.join(' / ') : '—',
+          overdueBalance: 0,
+          maxDaysPastDue: 0,
+          paymentPlanLabel: allowedPlanLabel,
         });
       }
     });
 
     return Array.from(map.values()).sort((a, b) => b.overdueBalance - a.overdueBalance);
-  }, [filteredUnits, reconciledItemsByUnit, effectiveCutoff, tpMap]);
+  }, [
+    filteredUnits,
+    reconciledItemsByUnit,
+    effectiveCutoff,
+    tpMap,
+    paymentPlanStateByUnit,
+    includeCompliantOrFinishedPlans,
+  ]);
 
   // KPIs calculados con los cruces reales de cartera
   const kpis = useMemo(() => {
@@ -1940,6 +2128,108 @@ export function PortfolioReportsTab() {
     effectiveCutoff,
     selectedConceptId,
   ]);
+
+  function openPrintHtml(html: string) {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+
+    const win = iframe.contentWindow;
+    const doc = iframe.contentDocument || win?.document;
+    if (doc && win) {
+      doc.open();
+      doc.write(html);
+      doc.close();
+      win.focus();
+      setTimeout(() => {
+        win.print();
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 500);
+      }, 150);
+    }
+  }
+
+  function handlePrintPazYSalvoCertificate(row: (typeof pazYSalvoRows)[number]) {
+    if (!row.isClear) return;
+    const orgAny = activeOrg as any;
+    const orgName = orgAny?.name || 'Copropiedad';
+    const orgNit = orgAny?.nit || orgAny?.tax_id || orgAny?.document_number || 'No registrado';
+    const orgAddress = orgAny?.address || '';
+    const uAny = row.unitRaw as any;
+    const registrationNumber =
+      uAny?.matricula_inmobiliaria ||
+      uAny?.property_registration ||
+      uAny?.cadastral_number ||
+      '';
+    const coefficient = uAny?.coefficient != null ? `${uAny.coefficient}%` : '';
+
+    const ownersHtml = row.ownerNames
+      .map(name => `<li>${escapeHtml(name)}</li>`)
+      .join('');
+
+    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><title>Certificado de Paz y Salvo - ${escapeHtml(row.unitLabel)}</title><style>
+      body { font-family: Georgia, "Times New Roman", serif; margin: 36px 44px; color: #111827; line-height: 1.55; }
+      .header { text-align: center; border-bottom: 2px solid #1f2937; padding-bottom: 14px; margin-bottom: 22px; }
+      .org-name { font-size: 18px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; }
+      .org-meta { font-size: 12px; color: #374151; margin-top: 4px; }
+      .doc-title { font-size: 16px; font-weight: bold; text-align: center; text-decoration: underline; margin: 20px 0; letter-spacing: 1px; }
+      .box { background: #f9fafb; border: 1px solid #d1d5db; border-radius: 6px; padding: 12px 16px; margin: 16px 0; font-size: 13px; }
+      .box p { margin: 4px 0; }
+      .owners-list { margin: 6px 0 0 18px; padding: 0; }
+      .legal-note { font-size: 11.5px; color: #374151; margin-top: 16px; border-left: 3px solid #4b5563; padding-left: 10px; }
+      .sign-block { margin-top: 56px; display: flex; justify-content: space-between; gap: 32px; font-size: 12.5px; }
+      .sign-line { border-top: 1px solid #111827; padding-top: 6px; width: 320px; }
+    </style></head><body>
+      <div class="header">
+        <div class="org-name">${escapeHtml(orgName)}</div>
+        <div class="org-meta">NIT: ${escapeHtml(String(orgNit))}${orgAddress ? ` &nbsp;|&nbsp; Dirección: ${escapeHtml(String(orgAddress))}` : ''}</div>
+      </div>
+
+      <div class="doc-title">CERTIFICADO DE PAZ Y SALVO</div>
+
+      <p>La administración de <strong>${escapeHtml(orgName)}</strong> (NIT: <strong>${escapeHtml(String(orgNit))}</strong>), en cumplimiento de las disposiciones de la Propiedad Horizontal (Ley 675 de 2001 y reglamento interno de la copropiedad), hace constar que a la fecha de corte <strong>${escapeHtml(cutoffDate || today)}</strong>:</p>
+
+      <div class="box">
+        <p><strong>Inmueble:</strong> ${escapeHtml(row.unitLabel)}${coefficient ? ` &nbsp;|&nbsp; <strong>Coeficiente:</strong> ${escapeHtml(coefficient)}` : ''}${registrationNumber ? ` &nbsp;|&nbsp; <strong>Matrícula / Referencia:</strong> ${escapeHtml(String(registrationNumber))}` : ''}</p>
+        <p><strong>Propietario(s) registrado(s):</strong></p>
+        <ul class="owners-list">${ownersHtml}</ul>
+        <p><strong>Documento(s) de identidad / NIT:</strong> ${escapeHtml(row.ownerDoc)}</p>
+        <p><strong>Estado de cartera a la fecha de corte:</strong> ${escapeHtml(row.statusLabel)} &nbsp;|&nbsp; <strong>Saldo pendiente:</strong> ${escapeHtml(formatCOP(row.totalBalance))}</p>
+        ${pazYSalvoPurpose ? `<p><strong>Destino del certificado:</strong> ${escapeHtml(pazYSalvoPurpose)}</p>` : ''}
+      </div>
+
+      <p>El inmueble antes identificado se encuentra a <strong>PAZ Y SALVO</strong> por concepto de expensas comunes, cuotas ordinarias, extraordinarias y demás obligaciones de cartera causadas y exigibles hasta la fecha de corte indicada.</p>
+
+      ${
+        pazYSalvoGeneralInfo
+          ? `<div class="box"><p><strong>Información general / Observaciones:</strong></p><p>${escapeHtml(pazYSalvoGeneralInfo)}</p></div>`
+          : ''
+      }
+
+      <div class="legal-note">
+        <strong>Nota legal:</strong> Este certificado se expide con base en los registros contables y de cartera vigentes a la fecha de corte señalada (${escapeHtml(cutoffDate || today)}), sin perjuicio de obligaciones posteriores a dicha fecha o ajustes derivados de verificaciones contables posteriores. Expedido en ${escapeHtml(pazYSalvoCity || 'Colombia')} el día ${escapeHtml(today)}.
+      </div>
+
+      <div class="sign-block">
+        <div class="sign-line">
+          <strong>${escapeHtml(pazYSalvoSigner || 'Administración / Representación Legal')}</strong><br/>
+          ${escapeHtml(orgName)}
+        </div>
+        <div>
+          <strong>Fecha de expedición:</strong> ${escapeHtml(today)}<br/>
+          <strong>Fecha de corte:</strong> ${escapeHtml(cutoffDate || today)}
+        </div>
+      </div>
+    </body></html>`;
+
+    openPrintHtml(html);
+  }
 
   function handleExportCsv() {
     const stamp = dateTo || cutoffDate || today;
@@ -2118,7 +2408,7 @@ export function PortfolioReportsTab() {
         `paz-y-salvo-${stamp}.csv`,
         [
           'INMUEBLE',
-          ...(includeNames ? ['NOMBRE'] : []),
+          'PROPIETARIO(S)',
           'DOCUMENTO',
           'SALDO VENCIDO',
           'SALDO TOTAL',
@@ -2126,7 +2416,7 @@ export function PortfolioReportsTab() {
         ],
         pazYSalvoRows.map(r => [
           r.unitLabel,
-          ...(includeNames ? [r.ownerName] : []),
+          r.ownerName,
           r.ownerDoc,
           r.overdueBalance,
           r.totalBalance,
@@ -2164,15 +2454,17 @@ export function PortfolioReportsTab() {
         `cartera-morosa-${stamp}.csv`,
         [
           'INMUEBLE',
-          ...(includeNames ? ['NOMBRE'] : []),
-          'TELEFONO',
+          'PROPIETARIO(S)',
+          ...(showDelinquencyContact ? ['TELEFONO', 'CORREO'] : []),
+          ...(includeCompliantOrFinishedPlans ? ['ACUERDO DE PAGO'] : []),
           'DIAS MORA MAX',
           'SALDO VENCIDO',
         ],
         delinquencyRows.map(r => [
           r.unitLabel,
-          ...(includeNames ? [r.ownerName] : []),
-          r.ownerPhone,
+          r.ownerName,
+          ...(showDelinquencyContact ? [r.ownerPhone, r.ownerEmail] : []),
+          ...(includeCompliantOrFinishedPlans ? [r.paymentPlanLabel || '—'] : []),
           r.maxDaysPastDue,
           r.overdueBalance,
         ])
@@ -2185,7 +2477,7 @@ export function PortfolioReportsTab() {
     const reportTitle = activeTabObj ? activeTabObj.label.toUpperCase() : 'REPORTE DE CARTERA';
     const targetUnit = selectedUnitId ? unitMap.get(selectedUnitId) : null;
     const unitHeaderHtml = targetUnit
-      ? `<p style="margin:4px 0 0 0;font-size:12px;"><strong>Inmueble:</strong> ${escapeHtml(unitLabelText(targetUnit))} &nbsp;|&nbsp; <strong>Propietario:</strong> ${escapeHtml(formatOwnerNamesSlash(targetUnit, tpMap))}</p>`
+      ? `<p style="margin:4px 0 0 0;font-size:12px;"><strong>Inmueble:</strong> ${escapeHtml(unitLabelText(targetUnit))} &nbsp;|&nbsp; <strong>Propietario(s):</strong> ${escapeHtml(formatOwnerNamesSlash(targetUnit, tpMap))}</p>`
       : '';
 
     let tableHeaders: string[] = [];
@@ -2414,7 +2706,7 @@ export function PortfolioReportsTab() {
     } else if (activeReport === 'paz_y_salvo') {
       tableHeaders = [
         'Inmueble',
-        ...(includeNames ? ['Nombre'] : []),
+        'Propietario(s)',
         'Documento',
         'Saldo Vencido',
         'Saldo Total',
@@ -2424,7 +2716,7 @@ export function PortfolioReportsTab() {
         .map(
           r => `<tr>
             <td>${escapeHtml(r.unitLabel)}</td>
-            ${includeNames ? `<td>${escapeHtml(r.ownerName)}</td>` : ''}
+            <td>${escapeHtml(r.ownerNames.join(' / '))}</td>
             <td>${escapeHtml(r.ownerDoc)}</td>
             <td class="num">${escapeHtml(formatCOP(r.overdueBalance))}</td>
             <td class="num">${escapeHtml(formatCOP(r.totalBalance))}</td>
@@ -2462,8 +2754,9 @@ export function PortfolioReportsTab() {
     } else {
       tableHeaders = [
         'Inmueble',
-        ...(includeNames ? ['Nombre'] : []),
-        'Teléfono',
+        'Propietario(s)',
+        ...(showDelinquencyContact ? ['Teléfono', 'Correo'] : []),
+        ...(includeCompliantOrFinishedPlans ? ['Acuerdo de Pago'] : []),
         'Días Mora',
         'Saldo Vencido',
       ];
@@ -2471,8 +2764,9 @@ export function PortfolioReportsTab() {
         .map(
           r => `<tr>
             <td>${escapeHtml(r.unitLabel)}</td>
-            ${includeNames ? `<td>${escapeHtml(r.ownerName)}</td>` : ''}
-            <td>${escapeHtml(r.ownerPhone)}</td>
+            <td>${escapeHtml(r.ownerNames.join(' / '))}</td>
+            ${showDelinquencyContact ? `<td>${escapeHtml(r.ownerPhone)}</td><td>${escapeHtml(r.ownerEmail)}</td>` : ''}
+            ${includeCompliantOrFinishedPlans ? `<td>${escapeHtml(r.paymentPlanLabel || '—')}</td>` : ''}
             <td class="num">${r.maxDaysPastDue}</td>
             <td class="num"><strong>${escapeHtml(formatCOP(r.overdueBalance))}</strong></td>
           </tr>`
@@ -2506,29 +2800,7 @@ export function PortfolioReportsTab() {
       </table>
     </body></html>`;
 
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-
-    const win = iframe.contentWindow;
-    const doc = iframe.contentDocument || win?.document;
-    if (doc && win) {
-      doc.open();
-      doc.write(html);
-      doc.close();
-      win.focus();
-      setTimeout(() => {
-        win.print();
-        setTimeout(() => {
-          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-        }, 500);
-      }, 150);
-    }
+    openPrintHtml(html);
   }
 
   if (!activeOrg) return <NoOrgSelected />;
@@ -2722,6 +2994,30 @@ export function PortfolioReportsTab() {
                   />
                   Ordenar por fecha
                 </label>
+              )}
+
+              {activeReport === 'delinquency' && (
+                <>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showDelinquencyContact}
+                      onChange={e => setShowDelinquencyContact(e.target.checked)}
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    Mostrar teléfono y correo
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeCompliantOrFinishedPlans}
+                      onChange={e => setIncludeCompliantOrFinishedPlans(e.target.checked)}
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    Incluir acuerdos de pago (En cumplimiento / Finalizado)
+                  </label>
+                </>
               )}
             </div>
 
@@ -3296,53 +3592,117 @@ export function PortfolioReportsTab() {
               </table>
             </div>
           ) : activeReport === 'paz_y_salvo' ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase">
-                  <tr>
-                    <th className="px-3 py-2.5">Inmueble</th>
-                    {includeNames && <th className="px-3 py-2.5">Nombre</th>}
-                    <th className="px-3 py-2.5">Documento</th>
-                    <th className="px-3 py-2.5 text-right">Saldo Vencido</th>
-                    <th className="px-3 py-2.5 text-right">Saldo Total</th>
-                    <th className="px-3 py-2.5">Estado</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 bg-white">
-                  {pazYSalvoRows.length === 0 ? (
+            <div className="space-y-5">
+              <div className="rounded-lg bg-gray-50 border border-gray-200 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase text-gray-700">
+                    Información General y Datos del Certificado de Paz y Salvo
+                  </h3>
+                  <span className="text-[11px] text-gray-500">
+                    Incluye datos de copropiedad, propietario(s), fecha de corte y constancias legales
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <Input
+                    label="Destino del certificado (opcional)"
+                    placeholder="Ej. Trámite notarial / Escrituración"
+                    value={pazYSalvoPurpose}
+                    onChange={e => setPazYSalvoPurpose(e.target.value)}
+                  />
+                  <Input
+                    label="Ciudad de expedición"
+                    placeholder="Ej. Cali"
+                    value={pazYSalvoCity}
+                    onChange={e => setPazYSalvoCity(e.target.value)}
+                  />
+                  <Input
+                    label="Quien firma / Cargo"
+                    placeholder="Ej. Administradora / Representante Legal"
+                    value={pazYSalvoSigner}
+                    onChange={e => setPazYSalvoSigner(e.target.value)}
+                  />
+                </div>
+                <Input
+                  label="Información general / Observaciones adicionales"
+                  placeholder="Digite aquí cualquier información general o constancia adicional para el Paz y Salvo..."
+                  value={pazYSalvoGeneralInfo}
+                  onChange={e => setPazYSalvoGeneralInfo(e.target.value)}
+                />
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase">
                     <tr>
-                      <td colSpan={includeNames ? 6 : 5} className="px-4 py-8 text-center text-gray-500">
-                        No hay inmuebles para evaluar.
-                      </td>
+                      <th className="px-3 py-2.5">Inmueble</th>
+                      <th className="px-3 py-2.5">Propietario(s)</th>
+                      <th className="px-3 py-2.5">Documento</th>
+                      <th className="px-3 py-2.5 text-right">Saldo Vencido</th>
+                      <th className="px-3 py-2.5 text-right">Saldo Total</th>
+                      <th className="px-3 py-2.5">Estado</th>
+                      <th className="px-3 py-2.5 text-right">Certificado</th>
                     </tr>
-                  ) : (
-                    pazYSalvoRows.map(r => (
-                      <tr key={r.unitId} className="hover:bg-gray-50">
-                        <td className="px-3 py-2 font-mono font-medium">{r.unitLabel}</td>
-                        {includeNames && <td className="px-3 py-2">{r.ownerName}</td>}
-                        <td className="px-3 py-2 font-mono">{r.ownerDoc}</td>
-                        <td className="px-3 py-2 text-right font-mono text-red-700">
-                          {formatCOP(r.overdueBalance)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono font-bold">
-                          {formatCOP(r.totalBalance)}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span
-                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              r.isClear
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {r.statusLabel}
-                          </span>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 bg-white">
+                    {pazYSalvoRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                          No hay inmuebles para evaluar.
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      pazYSalvoRows.map(r => (
+                        <tr key={r.unitId} className="hover:bg-gray-50">
+                          <td className="px-3 py-2 font-mono font-medium">{r.unitLabel}</td>
+                          <td className="px-3 py-2 text-gray-800">
+                            {r.ownerNames.length > 1 ? (
+                              <div className="space-y-0.5">
+                                {r.ownerNames.map((own, i) => (
+                                  <div key={i}>{own}</div>
+                                ))}
+                              </div>
+                            ) : (
+                              r.ownerName
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-mono">{r.ownerDoc}</td>
+                          <td className="px-3 py-2 text-right font-mono text-red-700">
+                            {formatCOP(r.overdueBalance)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold">
+                            {formatCOP(r.totalBalance)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                r.isClear
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {r.statusLabel}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {r.isClear ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handlePrintPazYSalvoCertificate(r)}
+                              >
+                                <Printer className="w-3.5 h-3.5 mr-1" /> Imprimir
+                              </Button>
+                            ) : (
+                              <span className="text-[11px] text-gray-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : activeReport === 'treasury_notes' ? (
             <div className="overflow-x-auto">
@@ -3395,8 +3755,16 @@ export function PortfolioReportsTab() {
                 <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase">
                   <tr>
                     <th className="px-3 py-2.5">Inmueble</th>
-                    {includeNames && <th className="px-3 py-2.5">Nombre</th>}
-                    <th className="px-3 py-2.5">Teléfono</th>
+                    <th className="px-3 py-2.5">Propietario(s)</th>
+                    {showDelinquencyContact && (
+                      <>
+                        <th className="px-3 py-2.5">Teléfono</th>
+                        <th className="px-3 py-2.5">Correo</th>
+                      </>
+                    )}
+                    {includeCompliantOrFinishedPlans && (
+                      <th className="px-3 py-2.5">Acuerdo de Pago</th>
+                    )}
                     <th className="px-3 py-2.5 text-right">Días Mora Máx.</th>
                     <th className="px-3 py-2.5 text-right">Saldo Vencido</th>
                   </tr>
@@ -3404,7 +3772,14 @@ export function PortfolioReportsTab() {
                 <tbody className="divide-y divide-gray-100 bg-white">
                   {delinquencyRows.length === 0 ? (
                     <tr>
-                      <td colSpan={includeNames ? 5 : 4} className="px-4 py-8 text-center text-gray-500">
+                      <td
+                        colSpan={
+                          3 +
+                          (showDelinquencyContact ? 2 : 0) +
+                          (includeCompliantOrFinishedPlans ? 1 : 0)
+                        }
+                        className="px-4 py-8 text-center text-gray-500"
+                      >
                         No hay inmuebles en mora con los filtros seleccionados.
                       </td>
                     </tr>
@@ -3412,8 +3787,34 @@ export function PortfolioReportsTab() {
                     delinquencyRows.map(r => (
                       <tr key={r.unitId} className="hover:bg-gray-50">
                         <td className="px-3 py-2 font-mono font-medium">{r.unitLabel}</td>
-                        {includeNames && <td className="px-3 py-2">{r.ownerName}</td>}
-                        <td className="px-3 py-2 font-mono">{r.ownerPhone}</td>
+                        <td className="px-3 py-2 text-gray-800">
+                          {r.ownerNames.length > 1 ? (
+                            <div className="space-y-0.5">
+                              {r.ownerNames.map((own, i) => (
+                                <div key={i}>{own}</div>
+                              ))}
+                            </div>
+                          ) : (
+                            r.ownerName
+                          )}
+                        </td>
+                        {showDelinquencyContact && (
+                          <>
+                            <td className="px-3 py-2 font-mono">{r.ownerPhone}</td>
+                            <td className="px-3 py-2">{r.ownerEmail}</td>
+                          </>
+                        )}
+                        {includeCompliantOrFinishedPlans && (
+                          <td className="px-3 py-2">
+                            {r.paymentPlanLabel ? (
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800">
+                                {r.paymentPlanLabel}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-right font-mono text-amber-700">
                           {r.maxDaysPastDue}
                         </td>
