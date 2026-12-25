@@ -307,6 +307,81 @@ export interface SupplierBill {
   third_parties?: ThirdParty;
 }
 
+export interface DisbursementVoucher {
+  id: string;
+  organization_id: string;
+  voucher_number: string;
+  date: string;
+  payee_name: string;
+  third_party_id: string | null;
+  supplier_bill_id: string | null;
+  payment_account_id: string;
+  expense_account_id: string | null;
+  amount: number;
+  description: string | null;
+  payment_method: 'efectivo' | 'cheque' | 'transferencia';
+  status: 'registrado' | 'anulado';
+  journal_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+  payment_account?: Account;
+  expense_account?: Account;
+  supplier_bills?: SupplierBill;
+}
+
+export interface OperatingFund {
+  id: string;
+  organization_id: string;
+  name: string;
+  account_id: string;
+  target_amount: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  account?: Account;
+  operating_fund_movements?: OperatingFundMovement[];
+}
+
+export interface OperatingFundMovement {
+  id: string;
+  organization_id: string;
+  fund_id: string;
+  movement_type: 'aporte' | 'giro' | 'reembolso';
+  date: string;
+  amount: number;
+  source_account_id: string;
+  notes: string | null;
+  journal_entry_id: string | null;
+  created_at: string;
+}
+
+export interface BankStatementLine {
+  id: string;
+  organization_id: string;
+  bank_account_id: string;
+  statement_month: string;
+  statement_date: string;
+  description: string;
+  reference: string | null;
+  amount: number;
+  matched_journal_line_id: string | null;
+  created_at: string;
+}
+
+export interface MemoEntry {
+  id: string;
+  organization_id: string;
+  entry_date: string;
+  description: string;
+  debit_account_id: string;
+  credit_account_id: string;
+  amount: number;
+  group_code: string;
+  created_at: string;
+  debit_account?: Account;
+  credit_account?: Account;
+}
+
 export interface JournalEntry {
   id: string;
   organization_id: string;

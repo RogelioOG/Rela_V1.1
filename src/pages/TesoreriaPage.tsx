@@ -5,8 +5,12 @@ import { ReceiptForm } from '@/components/treasury/ReceiptForm';
 import { ReceiptsList } from '@/components/treasury/ReceiptsList';
 import { BulkReceiptUpload } from '@/components/treasury/BulkReceiptUpload';
 import { NotesTab } from '@/components/treasury/NotesTab';
+import { DisbursementVouchers } from '@/components/treasury/DisbursementVouchers';
+import { OperatingFunds } from '@/components/treasury/OperatingFunds';
+import { BankReconciliation } from '@/components/treasury/BankReconciliation';
+import { MemoEntries } from '@/components/treasury/MemoEntries';
 
-type TreasuryTab = 'recibos' | 'cargue_masivo' | 'notas' | 'historial' | 'metodos' | 'prelacion';
+type TreasuryTab = 'recibos' | 'cargue_masivo' | 'notas' | 'historial' | 'metodos' | 'prelacion' | 'egresos' | 'fondos' | 'conciliacion' | 'cuentas_orden';
 
 const tabs: { id: TreasuryTab; label: string }[] = [
   { id: 'recibos', label: 'Nuevo Recibo' },
@@ -15,6 +19,10 @@ const tabs: { id: TreasuryTab; label: string }[] = [
   { id: 'historial', label: 'Historial de Recaudos' },
   { id: 'metodos', label: 'Métodos de Pago' },
   { id: 'prelacion', label: 'Prelación de Pagos' },
+  { id: 'egresos', label: 'Comprobantes de Egreso' },
+  { id: 'fondos', label: 'Fondos Operativos' },
+  { id: 'conciliacion', label: 'Conciliación Bancaria' },
+  { id: 'cuentas_orden', label: 'Cuentas de Orden' },
 ];
 
 export default function TesoreriaPage() {
@@ -62,6 +70,10 @@ export default function TesoreriaPage() {
       )}
       {activeTab === 'metodos' && <PaymentMethodsConfig />}
       {activeTab === 'prelacion' && <PaymentHierarchyConfig />}
+      {activeTab === 'egresos' && <DisbursementVouchers />}
+      {activeTab === 'fondos' && <OperatingFunds />}
+      {activeTab === 'conciliacion' && <BankReconciliation />}
+      {activeTab === 'cuentas_orden' && <MemoEntries />}
     </div>
   );
 }
