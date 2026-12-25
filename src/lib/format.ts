@@ -127,45 +127,23 @@ export const cashTypeLabels: Record<string, string> = {
 };
 
 export const movementTypeLabels: Record<string, string> = {
-  venta_efectivo_caja: 'Ventas en Efectivo (Caja)',
-  venta_efectivo_ingreso: 'Ventas en Efectivo (Ingreso)',
-  venta_credito_cartera: 'Ventas a Crédito (Cartera)',
-  venta_credito_ingreso: 'Ventas a Crédito (Ingreso)',
-  iva_recaudado: 'IVA Recaudado',
-  cogs_costo: 'Costo de Mercancías Vendidas',
-  cogs_inventario: 'Inventario para COGS',
-  compra_inventario: 'Compra de Inventario (Activo)',
-  compra_caja: 'Compra de Inventario (Caja)',
+  venta_credito_cartera: 'Cartera de Copropietarios (Cuentas por Cobrar)',
   recaudo_caja: 'Recaudo de Cuotas (Caja)',
   recaudo_ingreso: 'Recaudo de Cuotas (Ingreso)',
   caja_ingreso: 'Ingreso de Caja',
   caja_ingreso_contrapartida: 'Ingreso de Caja (Contrapartida)',
   caja_egreso: 'Egreso de Caja',
   caja_egreso_contrapartida: 'Egreso de Caja (Contrapartida)',
-  inventario_activo: 'Inventario (Activo)',
-  salida_inventario_caja: 'Salida de Inventario (Caja)',
-  venta_descuento: 'Descuentos en Ventas (Contra-Ingreso)',
 };
 
 export const movementTypeDescriptions: Record<string, string> = {
-  venta_efectivo_caja: 'Cuenta de caja/bancos que se debita al registrar una venta en efectivo',
-  venta_efectivo_ingreso: 'Cuenta de ingresos que se acredita al registrar una venta en efectivo',
-  venta_credito_cartera: 'Cuenta de cuentas por cobrar que se debita al vender a crédito',
-  venta_credito_ingreso: 'Cuenta de ingresos que se acredita al vender a crédito',
-  iva_recaudado: 'Cuenta de IVA por pagar que se acredita al registrar ventas con IVA',
-  cogs_costo: 'Cuenta de costo de ventas que se debita al facturar',
-  cogs_inventario: 'Cuenta de inventario que se acredita al facturar (COGS)',
-  compra_inventario: 'Cuenta de inventario que se debita al registrar productos',
-  compra_caja: 'Cuenta de caja que se acredita al registrar productos',
+  venta_credito_cartera: 'Cuenta de cuentas por cobrar de propietarios que se debita al facturar cuotas',
   recaudo_caja: 'Cuenta de caja que se debita al recibir un pago de cuota',
   recaudo_ingreso: 'Cuenta de ingresos por cuotas que se acredita al recibir un pago',
   caja_ingreso: 'Cuenta de caja que se debita al registrar un ingreso de caja',
   caja_ingreso_contrapartida: 'Cuenta de ingreso que se acredita al registrar un ingreso de caja',
   caja_egreso: 'Cuenta de caja que se acredita al registrar un egreso de caja',
   caja_egreso_contrapartida: 'Cuenta de gasto que se debita al registrar un egreso de caja',
-  inventario_activo: 'Cuenta de inventario (activo) para valorización de existencias',
-  salida_inventario_caja: 'Cuenta de caja para salidas de inventario',
-  venta_descuento: 'Cuenta de descuentos en ventas (contra-ingreso) que se debita al aplicar descuentos en facturas',
 };
 
 export const documentTypeLabelsPH: Record<string, string> = {

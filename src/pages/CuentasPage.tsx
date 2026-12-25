@@ -8,7 +8,7 @@ import { Input, Select } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { NoOrgSelected } from '@/components/shared';
-import { formatCOP, accountTypeLabels, movementTypeLabels, movementTypeDescriptions, accountingDocLabels, defaultAccountingDocs, isPH } from '@/lib/format';
+import { formatCOP, accountTypeLabels, movementTypeLabels, movementTypeDescriptions, accountingDocLabels, defaultAccountingDocs } from '@/lib/format';
 
 type Tab = 'cuentas' | 'mapeo' | 'documentos';
 
@@ -95,7 +95,7 @@ export default function CuentasPage() {
     setMappingSaving(true); setMappingError('');
     if (!activeOrg) return;
 
-    const movementTypes = movementGroups.flatMap(g => g.types);
+    const movementTypes = allMovementGroups.flatMap(g => g.types);
     const toUpsert = movementTypes
       .filter(mt => mappingForm[mt])
       .map(mt => ({
@@ -158,13 +158,9 @@ export default function CuentasPage() {
   if (!activeOrg) return <NoOrgSelected />;
 
   const allMovementGroups: { title: string; types: string[] }[] = [
-    { title: 'Ventas (Comercio)', types: ['venta_efectivo_caja', 'venta_efectivo_ingreso', 'venta_credito_cartera', 'venta_credito_ingreso', 'iva_recaudado', 'venta_descuento'] },
-    { title: 'Costo de Ventas (COGS)', types: ['cogs_costo', 'cogs_inventario'] },
-    { title: 'Inventario', types: ['inventario_activo', 'compra_inventario', 'compra_caja', 'salida_inventario_caja'] },
+    { title: 'Cartera / Recaudos', types: ['recaudo_caja', 'recaudo_ingreso', 'venta_credito_cartera'] },
     { title: 'Caja', types: ['caja_ingreso', 'caja_ingreso_contrapartida', 'caja_egreso', 'caja_egreso_contrapartida'] },
-    { title: 'Propiedad Horizontal', types: ['recaudo_caja', 'recaudo_ingreso'] },
   ];
-  const movementGroups = allMovementGroups.filter(g => g.title !== 'Propiedad Horizontal' || (activeOrg && isPH(activeOrg.type)));
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -287,7 +283,7 @@ export default function CuentasPage() {
           ) : (
             <form onSubmit={handleMappingSubmit}>
               <div className="px-6 py-4 space-y-6">
-                {movementGroups.map(group => (
+                {allMovementGroups.map(group => (
                   <div key={group.title}>
                     <h4 className="text-sm font-semibold text-gray-700 mb-3 pb-2 border-b border-gray-100">{group.title}</h4>
                     <div className="space-y-3">
