@@ -27,6 +27,7 @@ import {
   Bell,
   Handshake,
   Target,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useOrg } from '@/contexts/OrganizationContext';
@@ -118,6 +119,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           { to: '/proveedores', label: 'Facturas de Proveedores', icon: FileText },
           { to: '/tesoreria', label: 'Tesorería', icon: Wallet },
           { to: '/presupuesto', label: 'Presupuesto', icon: Target },
+          { to: '/cierre', label: 'Cierre Contable', icon: ClipboardCheck },
           { to: '/reportes', label: 'Reportes', icon: BarChart3 },
         ],
       });
