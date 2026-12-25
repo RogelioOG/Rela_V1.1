@@ -16,4 +16,32 @@
     top: 0;
     width: 100%;
   }
+
+  /* Financial reports: page flow for long tables */
+  .print-area {
+    visibility: visible;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+  .print-area table {
+    page-break-inside: auto;
+  }
+  .print-area tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  .print-area thead {
+    display: table-header-group;
+  }
+  .print-area tfoot {
+    display: table-footer-group;
+  }
+  .print-area tfoot tr {
+    page-break-inside: avoid;
+  }
+  .print-area .overflow-x-auto {
+    overflow: visible;
+  }
 }

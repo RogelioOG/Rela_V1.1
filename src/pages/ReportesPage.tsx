@@ -1,14 +1,14 @@
 import { useEffect, useState, useMemo } from 'react';
-import { Loader2, Printer, FileText, Scale, TrendingUp, Info, BookOpen, Filter } from 'lucide-react';
+import { Loader2, Printer, FileText, Scale, TrendingUp, Info, BookOpen, Filter, StickyNote } from 'lucide-react';
 import { supabase, Account, Due, Product, JournalEntry, JournalLine, ThirdParty } from '@/lib/supabase';
 import { useOrg } from '@/contexts/OrganizationContext';
 import { Card, CardBody } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { NoOrgSelected } from '@/components/shared';
 import { formatCOP, formatShortDate } from '@/lib/format';
-import { accountTypeLabels } from '@/lib/format';
+import { accountTypeLabels, isPH } from '@/lib/format';
 
-type ReportTab = 'resultados' | 'balance' | 'cartera' | 'libro' | 'prueba';
+type ReportTab = 'resultados' | 'balance' | 'cartera' | 'libro' | 'prueba' | 'comparativo';
 
 interface AccountBalance {
   code: string;
@@ -24,6 +24,7 @@ interface LibroMovement {
   credit: number;
   runningBalance: number;
   referenceType: string;
+  isVoid?: boolean;
 }
 
 interface DateFilter {
@@ -33,8 +34,11 @@ interface DateFilter {
 
 const emptyDateFilter: DateFilter = { from: '', to: '' };
 
+const MONTH_LABELS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
 export default function ReportesPage() {
   const { activeOrg } = useOrg();
+  const orgType = activeOrg?.type || '';
   const [tab, setTab] = useState<ReportTab>('resultados');
   const [loading, setLoading] = useState(true);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -44,6 +48,15 @@ export default function ReportesPage() {
   const [thirdParties, setThirdParties] = useState<ThirdParty[]>([]);
   const [thirdPartiesLoading, setThirdPartiesLoading] = useState(false);
 
+  // Comparativo y notas
+  const [reportYear, setReportYear] = useState(new Date().getFullYear());
+  const [noteContent, setNoteContent] = useState('');
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
+
+  // Libro Auxiliar: mostrar/ocultar anulaciones (asientos de reversión)
+  const [includeVoids, setIncludeVoids] = useState(true);
+
   // Independent date filters per tab
   const [dateFilters, setDateFilters] = useState<Record<ReportTab, DateFilter>>({
     resultados: { ...emptyDateFilter },
@@ -51,6 +64,7 @@ export default function ReportesPage() {
     libro: { ...emptyDateFilter },
     prueba: { ...emptyDateFilter },
     cartera: { ...emptyDateFilter },
+    comparativo: { ...emptyDateFilter },
   });
 
   // Account + third-party filters (shared, only used by tabs that show them)
@@ -69,6 +83,34 @@ export default function ReportesPage() {
 
   useEffect(() => { if (activeOrg) loadData(); }, [activeOrg]);
   useEffect(() => { if (activeOrg && (tab === 'libro' || tab === 'prueba') && !thirdPartiesLoading && thirdParties.length === 0) loadThirdParties(); }, [activeOrg, tab]);
+
+  // Notas del comparativo: cargar al entrar a la pestaña o cambiar de año
+  useEffect(() => {
+    if (!activeOrg || tab !== 'comparativo') return;
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase
+        .from('financial_report_notes')
+        .select('content')
+        .match({ organization_id: activeOrg.id, note_key: 'comparativo', year: reportYear })
+        .maybeSingle();
+      if (!cancelled) setNoteContent(data?.content || '');
+    })();
+    return () => { cancelled = true; };
+  }, [activeOrg, tab, reportYear]);
+
+  async function saveNote() {
+    if (!activeOrg) return;
+    setNoteSaving(true);
+    const { error: upError } = await supabase
+      .from('financial_report_notes')
+      .upsert(
+        { organization_id: activeOrg.id, note_key: 'comparativo', year: reportYear, content: noteContent },
+        { onConflict: 'organization_id,note_key,year' }
+      );
+    setNoteSaving(false);
+    if (!upError) { setNoteSaved(true); setTimeout(() => setNoteSaved(false), 2000); }
+  }
 
   async function loadData() {
     if (!activeOrg) return;
@@ -102,11 +144,13 @@ export default function ReportesPage() {
     journal_description: string;
     reference_type: string;
     reference_id: string | null;
+    journal_is_void?: boolean;
   };
 
   const allLines: FlatLine[] = useMemo(() => {
     const lines: FlatLine[] = [];
     for (const je of journalEntries) {
+      const isVoid = /anulaci/i.test(je.description || '');
       for (const jl of (je.journal_lines || [])) {
         lines.push({
           ...jl,
@@ -114,6 +158,7 @@ export default function ReportesPage() {
           journal_description: je.description,
           reference_type: je.reference_type,
           reference_id: je.reference_id,
+          journal_is_void: isVoid,
         });
       }
     }
@@ -183,7 +228,51 @@ export default function ReportesPage() {
     return getBalanceForAccount(acc, previousTotals);
   }
 
+  const isPHOrg = isPH(orgType);
+
   const inventoryValue = products.reduce((s, p) => s + p.stock * p.cost_price, 0);
+
+  // Comparativo mensual: ejecución por mes del año seleccionado (ingresos y gastos/costos)
+  const comparativeRows = useMemo(() => {
+    const rows: { account: Account; monthly: number[]; annual: number }[] = [];
+    const budgetAccs = accounts.filter(a => ['ingreso', 'gasto', 'costo', 'costo_ventas'].includes(a.type) && a.is_active);
+    for (const acc of budgetAccs) {
+      const monthly = Array(12).fill(0);
+      for (const line of allLines) {
+        if (!line.accounts || line.accounts.id !== acc.id) continue;
+        if (new Date(line.journal_date).getFullYear() !== reportYear) continue;
+        const m = Number(line.journal_date.slice(5, 7)) - 1;
+        const raw = acc.type === 'ingreso' ? line.credit - line.debit : line.debit - line.credit;
+        monthly[m] += Math.max(0, raw);
+      }
+      rows.push({ account: acc, monthly, annual: monthly.reduce((s, v) => s + v, 0) });
+    }
+    return rows.filter(r => r.annual > 0 || r.monthly.some(v => v > 0));
+  }, [accounts, allLines, reportYear]);
+
+  const comparativeTotals = useMemo(() => {
+    const monthly = Array(12).fill(0);
+    for (const r of comparativeRows) for (let i = 0; i < 12; i++) monthly[i] += r.monthly[i];
+    return { monthly, annual: monthly.reduce((s, v) => s + v, 0) };
+  }, [comparativeRows]);
+
+  const priorYearRows = useMemo(() => {
+    const priorYear = reportYear - 1;
+    const rows: { account: Account; annual: number }[] = [];
+    for (const acc of accounts.filter(a => ['ingreso', 'gasto', 'costo', 'costo_ventas'].includes(a.type))) {
+      let annual = 0;
+      for (const line of allLines) {
+        if (!line.accounts || line.accounts.id !== acc.id) continue;
+        if (new Date(line.journal_date).getFullYear() !== priorYear) continue;
+        const raw = acc.type === 'ingreso' ? line.credit - line.debit : line.debit - line.credit;
+        annual += Math.max(0, raw);
+      }
+      if (annual !== 0) rows.push({ account: acc, annual });
+    }
+    return rows;
+  }, [accounts, allLines, reportYear]);
+
+  const priorYearTotal = priorYearRows.reduce((s, r) => s + r.annual, 0);
 
   const ingresosAccounts = accounts.filter(a => a.type === 'ingreso');
   const gastosAccounts = accounts.filter(a => a.type === 'gasto');
@@ -229,6 +318,7 @@ export default function ReportesPage() {
       .filter(l => l.accounts && l.accounts.id === libroAccount.id)
       .filter(l => dateInRange(l.journal_date, currentDateFilter))
       .filter(l => !filterThirdParty || thirdPartyMatches(l.reference_id, l.reference_type))
+      .filter(l => includeVoids || !l.journal_is_void)
       .sort((a, b) => a.journal_date.localeCompare(b.journal_date));
 
     for (const line of sorted) {
@@ -244,10 +334,11 @@ export default function ReportesPage() {
         credit: line.credit,
         runningBalance,
         referenceType: line.reference_type,
+        isVoid: line.journal_is_void,
       });
     }
     return movements;
-  }, [allLines, libroAccount, currentDateFilter, filterThirdParty]);
+  }, [allLines, libroAccount, currentDateFilter, filterThirdParty, includeVoids]);
 
   const libroInitialBalance = useMemo(() => {
     if (!libroAccount) return 0;
@@ -329,11 +420,12 @@ export default function ReportesPage() {
   function handlePrint() { window.print(); }
 
   const tabs: { id: ReportTab; label: string; icon: typeof FileText }[] = [
-    { id: 'resultados', label: 'Estado de Resultados', icon: TrendingUp },
+    { id: 'resultados', label: isPHOrg ? 'Estado de Resultados (Superávit/Déficit)' : 'Estado de Resultados', icon: TrendingUp },
     { id: 'balance', label: 'Estado de Situación Financiera', icon: Scale },
     { id: 'libro', label: 'Libro Auxiliar Contable', icon: BookOpen },
     { id: 'prueba', label: 'Balance de Prueba', icon: FileText },
     { id: 'cartera', label: 'Cartera por Edades', icon: FileText },
+    { id: 'comparativo', label: 'Comparativo y Notas', icon: StickyNote },
   ];
 
   const hasRealData = journalEntries.length > 0 || products.length > 0;
@@ -433,7 +525,7 @@ export default function ReportesPage() {
             <Card>
               <FiltersBar showDate={true} showAccount={false} />
               <div className="px-6 py-4 border-b border-gray-200">
-                <h3 className="text-lg font-semibold text-gray-900">Estado de Resultados (P&G)</h3>
+                <h3 className="text-lg font-semibold text-gray-900">{isPHOrg ? 'Estado de Resultados — Superávit / Déficit' : 'Estado de Resultados (P&G)'}</h3>
                 <p className="text-sm text-gray-500">
                   {activeOrg.name}
                   {currentDateFilter.from && ` · Desde ${formatShortDate(currentDateFilter.from)}`}
@@ -463,7 +555,7 @@ export default function ReportesPage() {
                         <tr className="border-b border-gray-200"><td className="px-6 py-2 text-sm font-semibold text-gray-900">Total Costo de Ventas</td><td className="px-6 py-2 text-right text-sm font-bold text-amber-600">{formatCOP(totalCostoVentas)}</td></tr>
                       </>
                     )}
-                    <tr className="bg-gray-50"><td className="px-6 py-3 text-base font-bold text-gray-900">{utilidad >= 0 ? 'UTILIDAD NETA' : 'PÉRDIDA NETA'}</td><td className={`px-6 py-3 text-right text-base font-bold ${utilidad >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCOP(utilidad)}</td></tr>
+                    <tr className="bg-gray-50"><td className="px-6 py-3 text-base font-bold text-gray-900">{isPHOrg ? (utilidad >= 0 ? 'SUPERÁVIT DEL PERIODO' : 'DÉFICIT DEL PERIODO') : (utilidad >= 0 ? 'UTILIDAD NETA' : 'PÉRDIDA NETA')}</td><td className={`px-6 py-3 text-right text-base font-bold ${utilidad >= 0 ? 'text-green-600' : 'text-red-600'}`}>{formatCOP(utilidad)}</td></tr>
                   </tbody>
                 </table>
                 <div className="px-6 py-3 bg-blue-50 border-t border-blue-100">
@@ -497,7 +589,7 @@ export default function ReportesPage() {
                     <tr className="border-b border-gray-200"><td className="px-6 py-2 text-sm font-semibold text-gray-900">Total Pasivos</td><td className="px-6 py-2 text-right text-sm font-bold text-yellow-600">{formatCOP(totalPasivos)}</td></tr>
                     <tr className="border-b border-gray-100 bg-green-50"><td colSpan={2} className="px-6 py-2 text-sm font-semibold text-green-800">PATRIMONIO</td></tr>
                     {patrimonioBalances.filter(a => a.balance !== 0).map((a, i) => <tr key={i} className="border-b border-gray-50"><td className="px-12 py-2 text-sm text-gray-700">{a.code} — {a.name}</td><td className="px-6 py-2 text-right text-sm text-gray-900">{formatCOP(a.balance)}</td></tr>)}
-                    {utilidad !== 0 && <tr className="border-b border-gray-50"><td className="px-12 py-2 text-sm text-gray-700">Utilidad del Periodo</td><td className="px-6 py-2 text-right text-sm text-gray-900">{formatCOP(utilidad)}</td></tr>}
+                    {utilidad !== 0 && <tr className="border-b border-gray-50"><td className="px-12 py-2 text-sm text-gray-700">{isPHOrg ? (utilidad >= 0 ? 'Superávit del Periodo' : 'Déficit del Periodo') : 'Utilidad del Periodo'}</td><td className="px-6 py-2 text-right text-sm text-gray-900">{formatCOP(utilidad)}</td></tr>}
                     <tr className="border-b border-gray-200"><td className="px-6 py-2 text-sm font-semibold text-gray-900">Total Patrimonio</td><td className="px-6 py-2 text-right text-sm font-bold text-green-600">{formatCOP(totalPatrimonio)}</td></tr>
                     <tr className="bg-gray-50"><td className="px-6 py-3 text-base font-bold text-gray-900">Total Pasivos + Patrimonio</td><td className="px-6 py-3 text-right text-base font-bold text-gray-900">{formatCOP(totalPasivos + totalPatrimonio)}</td></tr>
                     {(totalOrdenDeudora !== 0 || totalOrdenAcreedora !== 0) && (
@@ -521,6 +613,18 @@ export default function ReportesPage() {
           {tab === 'libro' && (
             <Card>
               <FiltersBar showAccount={true} showThirdParty={true} showDate={true} />
+              <div className="px-6 py-3 border-b border-gray-200 flex items-center justify-between print:hidden">
+                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeVoids}
+                    onChange={e => setIncludeVoids(e.target.checked)}
+                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  Incluir asientos de anulación (reversión)
+                </label>
+                {!includeVoids && <span className="text-xs text-gray-500">Las anulaciones se excluyen de los movimientos y saldos.</span>}
+              </div>
               <div className="px-6 py-4 border-b border-gray-200">
                 <h3 className="text-lg font-semibold text-gray-900">Libro Auxiliar Contable</h3>
                 <p className="text-sm text-gray-500">
@@ -557,9 +661,12 @@ export default function ReportesPage() {
                           <td className="px-6 py-2 text-right text-sm font-medium text-gray-700">{formatCOP(libroInitialBalance)}</td>
                         </tr>
                         {libroMovements.map((m, i) => (
-                          <tr key={i} className="hover:bg-gray-50">
+                          <tr key={i} className={`hover:bg-gray-50 ${m.isVoid ? 'bg-red-50/60' : ''}`}>
                             <td className="px-6 py-2 text-sm text-gray-900">{formatShortDate(m.date)}</td>
-                            <td className="px-6 py-2 text-sm text-gray-700">{m.description || '-'}</td>
+                            <td className="px-6 py-2 text-sm text-gray-700">
+                              {m.isVoid && <span className="inline-block mr-2 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-semibold uppercase align-middle">Anulación</span>}
+                              {m.description || '-'}
+                            </td>
                             <td className="px-6 py-2 text-right text-sm text-gray-900">{m.debit > 0 ? formatCOP(m.debit) : '-'}</td>
                             <td className="px-6 py-2 text-right text-sm text-gray-900">{m.credit > 0 ? formatCOP(m.credit) : '-'}</td>
                             <td className="px-6 py-2 text-right text-sm font-medium text-gray-900">{formatCOP(m.runningBalance)}</td>
@@ -690,6 +797,111 @@ export default function ReportesPage() {
                     {carteraDetails.length > 20 && <p className="text-xs text-gray-400 mt-2">Mostrando 20 de {carteraDetails.length} cuotas pendientes</p>}
                   </div>
                 )}
+              </CardBody>
+            </Card>
+          )}
+
+          {tab === 'comparativo' && (
+            <Card>
+              <div className="px-6 py-4 border-b border-gray-200">
+                <h3 className="text-lg font-semibold text-gray-900">
+                  {isPHOrg ? 'Comparativo de Ingresos y Gastos — Superávit / Déficit' : 'Comparativo Anual de Ingresos y Gastos'}
+                </h3>
+                <p className="text-sm text-gray-500">{activeOrg.name} · Año {reportYear} · Comparación contra el año {reportYear - 1}</p>
+              </div>
+              <CardBody className="p-0">
+                <div className="px-6 py-3 print:hidden">
+                  <label className="block text-xs text-gray-500 mb-1">Año del comparativo</label>
+                  <select
+                    value={reportYear}
+                    onChange={e => setReportYear(Number(e.target.value))}
+                    className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {[0, 1, 2, 3, 4].map(offset => {
+                      const y = new Date().getFullYear() - offset;
+                      return <option key={y} value={y}>{y}</option>;
+                    })}
+                  </select>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead><tr className="border-b border-gray-200 bg-gray-50">
+                      <th className="text-left text-xs font-semibold text-gray-600 uppercase px-6 py-3">Cuenta</th>
+                      {MONTH_LABELS.map(m => (
+                        <th key={m} className="text-right text-xs font-semibold text-gray-600 uppercase px-2 py-3 hidden md:table-cell">{m}</th>
+                      ))}
+                      <th className="text-right text-xs font-semibold text-gray-600 uppercase px-6 py-3">Total {reportYear}</th>
+                      <th className="text-right text-xs font-semibold text-gray-600 uppercase px-6 py-3 hidden md:table-cell">Total {reportYear - 1}</th>
+                      <th className="text-right text-xs font-semibold text-gray-600 uppercase px-6 py-3">Variación</th>
+                    </tr></thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {comparativeRows.length === 0 ? (
+                        <tr><td colSpan={16} className="px-6 py-8 text-center text-gray-500">Sin movimientos en {reportYear} ni {reportYear - 1}.</td></tr>
+                      ) : comparativeRows.map(r => {
+                        const prior = priorYearRows.find(p => p.account.id === r.account.id)?.annual || 0;
+                        const variation = r.annual - prior;
+                        return (
+                          <tr key={r.account.id} className="hover:bg-gray-50 break-inside-avoid">
+                            <td className="px-6 py-2 text-sm text-gray-700">
+                              <span className="font-mono text-gray-500 mr-1">{r.account.code}</span>
+                              {r.account.name}
+                            </td>
+                            {r.monthly.map((v, i) => (
+                              <td key={i} className="px-2 py-2 text-right text-xs text-gray-600 hidden md:table-cell">{v !== 0 ? formatCOP(v) : '—'}</td>
+                            ))}
+                            <td className="px-6 py-2 text-right text-sm font-medium text-gray-900">{formatCOP(r.annual)}</td>
+                            <td className="px-6 py-2 text-right text-sm text-gray-600 hidden md:table-cell">{prior !== 0 ? formatCOP(prior) : '—'}</td>
+                            <td className={`px-6 py-2 text-right text-sm font-medium ${variation >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                              {prior !== 0 ? `${variation >= 0 ? '+' : ''}${formatCOP(variation)} (${((variation / prior) * 100).toFixed(1)}%)` : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="bg-gray-100 border-t-2 border-gray-300">
+                        <td className="px-6 py-3 text-sm font-bold text-gray-900">TOTAL</td>
+                        {comparativeTotals.monthly.map((v, i) => (
+                          <td key={i} className="px-2 py-3 text-right text-xs font-semibold text-gray-900 hidden md:table-cell">{v !== 0 ? formatCOP(v) : '—'}</td>
+                        ))}
+                        <td className="px-6 py-3 text-right text-sm font-bold text-gray-900">{formatCOP(comparativeTotals.annual)}</td>
+                        <td className="px-6 py-3 text-right text-sm font-bold text-gray-700 hidden md:table-cell">{formatCOP(priorYearTotal)}</td>
+                        <td className={`px-6 py-3 text-right text-sm font-bold ${priorYearTotal !== 0 && comparativeTotals.annual - priorYearTotal >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                          {priorYearTotal !== 0
+                            ? `${comparativeTotals.annual - priorYearTotal >= 0 ? '+' : ''}${formatCOP(comparativeTotals.annual - priorYearTotal)} (${(((comparativeTotals.annual - priorYearTotal) / priorYearTotal) * 100).toFixed(1)}%)`
+                            : '—'}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                {isPHOrg && (
+                  <div className="px-6 py-3 bg-blue-50 border-t border-blue-100">
+                    <p className="text-xs text-blue-600">
+                      En contabilidad de Propiedad Horizontal el resultado del periodo se denomina Superávit (ingresos mayores a gastos) o Déficit (gastos mayores a ingresos), no utilidad o pérdida.
+                    </p>
+                  </div>
+                )}
+
+                <div className="px-6 py-4 border-t border-gray-200">
+                  <div className="flex items-center justify-between mb-2 print:hidden">
+                    <h4 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5"><StickyNote className="w-4 h-4" /> Notas a los Estados Financieros {reportYear}</h4>
+                    <div className="flex items-center gap-2">
+                      {noteSaved && <span className="text-xs text-green-700">Nota guardada</span>}
+                      <Button size="sm" onClick={saveNote} disabled={noteSaving}>
+                        {noteSaving ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : null} Guardar nota
+                      </Button>
+                    </div>
+                  </div>
+                  <h4 className="hidden print:block text-sm font-semibold text-gray-700 mb-2">Notas a los Estados Financieros {reportYear}</h4>
+                  <textarea
+                    value={noteContent}
+                    onChange={e => setNoteContent(e.target.value)}
+                    rows={5}
+                    placeholder="Escriba aquí las notas explicativas del periodo: metodología de cuotas, eventos extraordinarios, contingencias, etc."
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 print:border-0 print:resize-none print:bg-white"
+                  />
+                </div>
               </CardBody>
             </Card>
           )}
