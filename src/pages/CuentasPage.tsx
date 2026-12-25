@@ -158,8 +158,10 @@ export default function CuentasPage() {
   if (!activeOrg) return <NoOrgSelected />;
 
   const allMovementGroups: { title: string; types: string[] }[] = [
-    { title: 'Cartera / Recaudos', types: ['recaudo_caja', 'recaudo_ingreso', 'venta_credito_cartera'] },
-    { title: 'Caja', types: ['caja_ingreso', 'caja_ingreso_contrapartida', 'caja_egreso', 'caja_egreso_contrapartida'] },
+    { title: 'Egresos / Proveedores', types: ['caja_egreso_contrapartida', 'caja_egreso'] },
+    { title: 'Fondo de Imprevistos', types: ['fondo_imprevistos', 'fondo_imprevistos_contrapartida'] },
+    { title: 'Retenciones / Impuestos', types: ['retencion_impuestos'] },
+    { title: 'Ajustes / Cierres', types: ['ajustes_cierre'] },
   ];
 
   return (

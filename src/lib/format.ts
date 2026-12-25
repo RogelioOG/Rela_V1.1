@@ -127,23 +127,21 @@ export const cashTypeLabels: Record<string, string> = {
 };
 
 export const movementTypeLabels: Record<string, string> = {
-  venta_credito_cartera: 'Cartera de Copropietarios (Cuentas por Cobrar)',
-  recaudo_caja: 'Recaudo de Cuotas (Caja)',
-  recaudo_ingreso: 'Recaudo de Cuotas (Ingreso)',
-  caja_ingreso: 'Ingreso de Caja',
-  caja_ingreso_contrapartida: 'Ingreso de Caja (Contrapartida)',
-  caja_egreso: 'Egreso de Caja',
-  caja_egreso_contrapartida: 'Egreso de Caja (Contrapartida)',
+  caja_egreso_contrapartida: 'Gasto / Cuenta por Pagar (Débito)',
+  caja_egreso: 'Bancos / Caja (Crédito)',
+  fondo_imprevistos: 'Fondo de Imprevistos (Reserva)',
+  fondo_imprevistos_contrapartida: 'Aporte al Fondo de Imprevistos (Contrapartida)',
+  retencion_impuestos: 'Retenciones e Impuestos por Pagar',
+  ajustes_cierre: 'Ajustes y Cierre de Periodo',
 };
 
 export const movementTypeDescriptions: Record<string, string> = {
-  venta_credito_cartera: 'Cuenta de cuentas por cobrar de propietarios que se debita al facturar cuotas',
-  recaudo_caja: 'Cuenta de caja que se debita al recibir un pago de cuota',
-  recaudo_ingreso: 'Cuenta de ingresos por cuotas que se acredita al recibir un pago',
-  caja_ingreso: 'Cuenta de caja que se debita al registrar un ingreso de caja',
-  caja_ingreso_contrapartida: 'Cuenta de ingreso que se acredita al registrar un ingreso de caja',
-  caja_egreso: 'Cuenta de caja que se acredita al registrar un egreso de caja',
-  caja_egreso_contrapartida: 'Cuenta de gasto que se debita al registrar un egreso de caja',
+  caja_egreso_contrapartida: 'Cuenta de gasto o proveedor (pasivo) que se debita al registrar un egreso o factura de proveedor',
+  caja_egreso: 'Cuenta de bancos o caja que se acredita al pagar un egreso',
+  fondo_imprevistos: 'Cuenta de reserva donde se constituye el Fondo de Imprevistos',
+  fondo_imprevistos_contrapartida: 'Cuenta de bancos o caja que se debita al aportar al Fondo de Imprevistos',
+  retencion_impuestos: 'Cuenta de pasivo para retenciones e impuestos deducidos en pagos',
+  ajustes_cierre: 'Cuenta utilizada en asientos de ajuste y cierre contable de periodo',
 };
 
 export const documentTypeLabelsPH: Record<string, string> = {
