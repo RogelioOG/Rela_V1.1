@@ -233,8 +233,18 @@ export default function AsientosPage() {
     setModalOpen(true);
   }
 
+  function isPeriodClosedForDate(dateStr: string): boolean {
+    return periods.some(p => p.status === 'closed' && dateStr >= p.start_date && dateStr <= p.end_date);
+  }
+
   function openEdit(je: JournalEntry & { journal_lines?: JournalLine[] }) {
     if (isRestrictedDoc(je.document_type)) return;
+    if (isPeriodClosedForDate(je.date)) {
+      setError(
+        'No se puede editar el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+      );
+      return;
+    }
     setEditingId(je.id);
     setEditingDocNumber(je.document_number ?? null);
     setForm({
@@ -321,6 +331,16 @@ export default function AsientosPage() {
     }
 
     if (editingId) {
+      // Verificación en caliente: el periodo pudo cerrarse mientras el modal estaba abierto
+      const closedNow = await checkPeriodClosed(form.date);
+      if (closedNow) {
+        setPeriodError(
+          'No se pueden crear ni editar asientos en un periodo cerrado. Abra o cree un nuevo periodo.'
+        );
+        setSaving(false);
+        return;
+      }
+
       const { error: jeErr } = await supabase
         .from('journal_entries')
         .update({
@@ -356,7 +376,17 @@ export default function AsientosPage() {
         return;
       }
     } else {
-      const docNumber = selectedDoc.next_consecutive;
+      // Numeración atómica: nunca devuelve un consecutivo menor o igual al último usado
+      const { data: nextNumber, error: seqErr } = await supabase.rpc('get_next_document_number', {
+        p_org_id: activeOrg.id,
+        p_prefix: form.document_type,
+      });
+      if (seqErr || typeof nextNumber !== 'number') {
+        setError(seqErr?.message || 'No fue posible asignar el consecutivo del documento.');
+        setSaving(false);
+        return;
+      }
+      const docNumber = nextNumber;
 
       const { data: je, error: jeErr } = await supabase
         .from('journal_entries')
@@ -390,11 +420,6 @@ export default function AsientosPage() {
         setSaving(false);
         return;
       }
-
-      await supabase
-        .from('accounting_documents')
-        .update({ next_consecutive: docNumber + 1 })
-        .eq('id', selectedDoc.id);
     }
 
     setSaving(false);
@@ -404,6 +429,13 @@ export default function AsientosPage() {
 
   async function handleVoid() {
     if (!voidTarget || isRestrictedDoc(voidTarget.document_type)) return;
+    if (isPeriodClosedForDate(voidTarget.date)) {
+      setError(
+        'No se puede anular el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+      );
+      setVoidTarget(null);
+      return;
+    }
     setActionBusy(true);
 
     const isAlreadyVoid = (voidTarget.description || '').startsWith('[ANULADO] ');
@@ -435,6 +467,13 @@ export default function AsientosPage() {
 
   async function handleDelete() {
     if (!deleteTarget || isRestrictedDoc(deleteTarget.document_type)) return;
+    if (isPeriodClosedForDate(deleteTarget.date)) {
+      setError(
+        'No se puede eliminar el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+      );
+      setDeleteTarget(null);
+      return;
+    }
     setActionBusy(true);
     await supabase.from('journal_entries').delete().eq('id', deleteTarget.id);
     setActionBusy(false);
@@ -754,6 +793,7 @@ export default function AsientosPage() {
                 const docPrefix = (je.document_type || 'NT').toUpperCase();
                 const formattedNum = `${docPrefix}-${pad4(je.document_number)}`;
                 const lockedDoc = isRestrictedDoc(docPrefix);
+                const periodLocked = isPeriodClosedForDate(je.date);
 
                 return (
                   <div key={je.id}>
@@ -794,8 +834,8 @@ export default function AsientosPage() {
                           <Eye className="w-4 h-4" />
                         </button>
 
-                        {/* Editar, Anular y Eliminar solo para documentos distintos a CC, RC, NC, ND, NT */}
-                        {!lockedDoc && (
+                        {/* Editar, Anular y Eliminar solo para documentos permitidos con periodo abierto */}
+                        {!lockedDoc && !periodLocked && (
                           <>
                             <button
                               type="button"
