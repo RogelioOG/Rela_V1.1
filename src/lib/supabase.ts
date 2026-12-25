@@ -146,6 +146,7 @@ export interface Unit {
   owner_document: string;
   owner_document_type?: string;
   owner_phone: string;
+  email?: string | null;
   payment_reference: string | null;
   built_area: number | null;
   is_active: boolean;
@@ -251,6 +252,8 @@ export interface Due {
   interest_rate: number;
   balance: number;
   interest_balance?: number;
+  invoice_id?: string | null;
+  concept_id?: string | null;
   status: 'pendiente' | 'pagada' | 'parcial' | 'anulada';
   created_at: string;
   units?: Unit;

@@ -250,6 +250,7 @@ export default function InmueblesPage() {
       : `${primaryOwner.first_name} ${primaryOwner.last_name}`.trim();
     const ownerDoc = primaryOwner.document_number;
     const ownerPhone = primaryOwner.phone || form.owners.find(o => o.phone)?.phone || '';
+    const ownerEmail = primaryOwner.email || form.owners.find(o => o.email)?.email || '';
 
     const unitPayload = {
       organization_id: activeOrg.id,
@@ -263,6 +264,7 @@ export default function InmueblesPage() {
       owner_document: ownerDoc,
       owner_document_type: primaryOwner.document_type,
       owner_phone: ownerPhone,
+      email: ownerEmail || null,
       is_active: form.is_active,
     };
 
@@ -531,6 +533,7 @@ export default function InmueblesPage() {
           owner_document: d['Documento Prop 1'] || '',
           owner_document_type: d['Tipo Doc Prop 1'].toUpperCase(),
           owner_phone: d['Telefono Prop 1'] || '',
+          email: d['Email Prop 1'] || '',
           is_active: true,
         };
       });

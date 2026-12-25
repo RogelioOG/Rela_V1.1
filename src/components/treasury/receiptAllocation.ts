@@ -60,7 +60,7 @@ export function buildDetailedDueItems(
   // 1. Calcular el total de la deuda pendiente
   let totalPendingBalance = 0;
   dues.forEach(due => {
-    const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || invoicesMap[due.invoice_id];
+    const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || (due.invoice_id ? invoicesMap[due.invoice_id] : undefined);
     const snapshotItems = inv?.items_snapshot;
     if (Array.isArray(snapshotItems) && snapshotItems.length > 0) {
       snapshotItems.forEach((snap: any) => { totalPendingBalance += Number(snap.amount || 0); });
@@ -118,7 +118,7 @@ export function buildDetailedDueItems(
   if (matchedTier && Array.isArray(matchedTier.calculation_base_concept_ids) && matchedTier.calculation_base_concept_ids.length > 0) {
     const baseIds = matchedTier.calculation_base_concept_ids;
     baseConceptFulfilled = dues.some(due => {
-      const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || invoicesMap[due.invoice_id];
+      const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || (due.invoice_id ? invoicesMap[due.invoice_id] : undefined);
       const snapshotItems = inv?.items_snapshot;
       if (Array.isArray(snapshotItems)) {
         return snapshotItems.some((snap: any) => baseIds.includes(snap.conceptId));
@@ -131,7 +131,7 @@ export function buildDetailedDueItems(
 
   // Recolectar todos los ítems primero
   dues.forEach(due => {
-    const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || invoicesMap[due.invoice_id];
+    const inv = invoicesMap[due.unit_id + '_' + due.period] || invoicesMap[due.id] || (due.invoice_id ? invoicesMap[due.invoice_id] : undefined);
     const snapshotItems = inv?.items_snapshot;
 
     if (Array.isArray(snapshotItems) && snapshotItems.length > 0) {
@@ -162,7 +162,7 @@ export function buildDetailedDueItems(
     } else {
       const amount = roundMoney(due.balance || 0);
       if (amount > 0) {
-        const concept = conceptMap.get(due.concept_id);
+        const concept = due.concept_id ? conceptMap.get(due.concept_id) : undefined;
         const isInterest = !!concept?.is_late_interest;
 
         items.push({
@@ -170,12 +170,12 @@ export function buildDetailedDueItems(
           dueId: due.id,
           period: due.period,
           dueDate: due.due_date,
-          conceptId: due.concept_id,
+          conceptId: due.concept_id ?? '',
           conceptCode: concept?.code || 'CON',
           conceptName: concept?.name || 'Cuota de Administración',
           balance: amount,
           netBalance: amount,
-          priorityOrder: priorityMap.get(due.concept_id) ?? 2,
+          priorityOrder: due.concept_id ? (priorityMap.get(due.concept_id) ?? 2) : 2,
           isInterest: isInterest,
           eligibleForDiscount: !isInterest,
           discountAmount: 0,

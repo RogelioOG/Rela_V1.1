@@ -238,7 +238,7 @@ export function ReceiptForm({ initialData, onClearInitialData }: ReceiptFormProp
       )
     );
 
-    const queries: Promise<any>[] = [
+    const queries: any[] = [
       supabase
         .from('dues')
         .select('*')

@@ -2089,6 +2089,10 @@ export function PortfolioReportsTab() {
     includeCompliantOrFinishedPlans,
   ]);
 
+  const showDelinquencyEmail =
+    showDelinquencyContact &&
+    delinquencyRows.some(r => r.ownerEmail && r.ownerEmail !== '—');
+
   // KPIs calculados con los cruces reales de cartera
   const kpis = useMemo(() => {
     let totalPortfolio = 0;
@@ -2482,7 +2486,7 @@ export function PortfolioReportsTab() {
         [
           'INMUEBLE',
           'PROPIETARIO(S)',
-          ...(showDelinquencyContact ? ['TELEFONO', 'CORREO'] : []),
+          ...(showDelinquencyContact ? (showDelinquencyEmail ? ['TELEFONO', 'CORREO'] : ['TELEFONO']) : []),
           ...(includeCompliantOrFinishedPlans ? ['ACUERDO DE PAGO'] : []),
           'DIAS MORA MAX',
           'SALDO VENCIDO',
@@ -2490,7 +2494,7 @@ export function PortfolioReportsTab() {
         delinquencyRows.map(r => [
           r.unitLabel,
           r.ownerName,
-          ...(showDelinquencyContact ? [r.ownerPhone, r.ownerEmail] : []),
+          ...(showDelinquencyContact ? (showDelinquencyEmail ? [r.ownerPhone, r.ownerEmail] : [r.ownerPhone]) : []),
           ...(includeCompliantOrFinishedPlans ? [r.paymentPlanLabel || '—'] : []),
           r.maxDaysPastDue,
           r.overdueBalance,
@@ -2782,7 +2786,7 @@ export function PortfolioReportsTab() {
       tableHeaders = [
         'Inmueble',
         'Propietario(s)',
-        ...(showDelinquencyContact ? ['Teléfono', 'Correo'] : []),
+        ...(showDelinquencyContact ? (showDelinquencyEmail ? ['Teléfono', 'Correo'] : ['Teléfono']) : []),
         ...(includeCompliantOrFinishedPlans ? ['Acuerdo de Pago'] : []),
         'Días Mora',
         'Saldo Vencido',
@@ -2792,7 +2796,7 @@ export function PortfolioReportsTab() {
           r => `<tr>
             <td>${escapeHtml(r.unitLabel)}</td>
             <td>${escapeHtml(r.ownerNames.join(' / '))}</td>
-            ${showDelinquencyContact ? `<td>${escapeHtml(r.ownerPhone)}</td><td>${escapeHtml(r.ownerEmail)}</td>` : ''}
+            ${showDelinquencyContact ? `<td>${escapeHtml(r.ownerPhone)}</td>${showDelinquencyEmail ? `<td>${escapeHtml(r.ownerEmail)}</td>` : ''}` : ''}
             ${includeCompliantOrFinishedPlans ? `<td>${escapeHtml(r.paymentPlanLabel || '—')}</td>` : ''}
             <td class="num">${r.maxDaysPastDue}</td>
             <td class="num"><strong>${escapeHtml(formatCOP(r.overdueBalance))}</strong></td>
@@ -3784,10 +3788,10 @@ export function PortfolioReportsTab() {
                     <th className="px-3 py-2.5">Inmueble</th>
                     <th className="px-3 py-2.5">Propietario(s)</th>
                     {showDelinquencyContact && (
-                      <>
-                        <th className="px-3 py-2.5">Teléfono</th>
-                        <th className="px-3 py-2.5">Correo</th>
-                      </>
+                      <th className="px-3 py-2.5">Teléfono</th>
+                    )}
+                    {showDelinquencyEmail && (
+                      <th className="px-3 py-2.5">Correo</th>
                     )}
                     {includeCompliantOrFinishedPlans && (
                       <th className="px-3 py-2.5">Acuerdo de Pago</th>
@@ -3801,8 +3805,9 @@ export function PortfolioReportsTab() {
                     <tr>
                       <td
                         colSpan={
-                          3 +
-                          (showDelinquencyContact ? 2 : 0) +
+                          4 +
+                          (showDelinquencyContact ? 1 : 0) +
+                          (showDelinquencyEmail ? 1 : 0) +
                           (includeCompliantOrFinishedPlans ? 1 : 0)
                         }
                         className="px-4 py-8 text-center text-gray-500"
@@ -3826,10 +3831,10 @@ export function PortfolioReportsTab() {
                           )}
                         </td>
                         {showDelinquencyContact && (
-                          <>
-                            <td className="px-3 py-2 font-mono">{r.ownerPhone}</td>
-                            <td className="px-3 py-2">{r.ownerEmail}</td>
-                          </>
+                          <td className="px-3 py-2 font-mono">{r.ownerPhone}</td>
+                        )}
+                        {showDelinquencyEmail && (
+                          <td className="px-3 py-2">{r.ownerEmail}</td>
                         )}
                         {includeCompliantOrFinishedPlans && (
                           <td className="px-3 py-2">
