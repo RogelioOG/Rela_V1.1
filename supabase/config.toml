@@ -6,3 +6,6 @@ verify_jwt = true
 
 [functions.seed-demo-data]
 verify_jwt = false
+
+[functions.ocr-extract-bill]
+verify_jwt = true

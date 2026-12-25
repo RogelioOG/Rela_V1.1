@@ -282,6 +282,31 @@ export interface Account {
   created_at: string;
 }
 
+export interface SupplierBill {
+  id: string;
+  organization_id: string;
+  supplier_id: string;
+  bill_number: string;
+  bill_date: string;
+  due_date: string | null;
+  accounting_date: string;
+  expense_account_id: string | null;
+  vat_mode: 'incluido' | 'desagregado';
+  base_amount: number;
+  vat_amount: number;
+  withholding_pct: number;
+  withholding_amount: number;
+  total_amount: number;
+  status: 'pendiente' | 'pagada' | 'anulada';
+  notes: string | null;
+  support_url: string | null;
+  ocr_meta: Record<string, unknown> | null;
+  journal_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+  third_parties?: ThirdParty;
+}
+
 export interface JournalEntry {
   id: string;
   organization_id: string;

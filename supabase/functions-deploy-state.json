@@ -12,6 +12,10 @@
     "seed-master": {
       "hasChanged": false,
       "hash": "323f039205fc4c8bcc5ff4b23265bb926ab7b40362abe0585e7cfc7e378e1b3b"
+    },
+    "ocr-extract-bill": {
+      "hasChanged": false,
+      "hash": "2c2c340c74ea3a72d35cdf4941b7dd97d905b33b68069afbca1e4aadeafb629c"
     }
   }
 }

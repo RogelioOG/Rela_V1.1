@@ -23,6 +23,7 @@ import AcuerdosPagoPage from '@/pages/AcuerdosPagoPage';
 import ProcesoFacturacionPage from '@/pages/facturacion/ProcesoFacturacionPage';
 import CuentasPage from '@/pages/CuentasPage';
 import AsientosPage from '@/pages/AsientosPage';
+import SupplierBillsPage from '@/pages/SupplierBillsPage';
 import ReportesPage from '@/pages/ReportesPage';
 import TesoreriaPage from '@/pages/TesoreriaPage';
 import { PortfolioReportsTab } from '@/components/portfolio/PortfolioReportsTab';
@@ -130,6 +131,7 @@ function App() {
           {/* Org admin-only: accounting and financial reports */}
           <Route path="/cuentas" element={<ProtectedRoute><OrgAdminRoute><CuentasPage /></OrgAdminRoute></ProtectedRoute>} />
           <Route path="/asientos" element={<ProtectedRoute><OrgAdminRoute><AsientosPage /></OrgAdminRoute></ProtectedRoute>} />
+          <Route path="/proveedores" element={<ProtectedRoute><OrgAdminRoute><SupplierBillsPage /></OrgAdminRoute></ProtectedRoute>} />
           <Route path="/reportes" element={<ProtectedRoute><OrgAdminRoute><ReportesPage /></OrgAdminRoute></ProtectedRoute>} />
           <Route path="/tesoreria" element={<ProtectedRoute><OrgAdminRoute><TesoreriaPage /></OrgAdminRoute></ProtectedRoute>} />
 
