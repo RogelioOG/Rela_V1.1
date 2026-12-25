@@ -312,7 +312,7 @@ export interface AccountingPeriod {
   month: number;
   year: number;
   label: string;
-  status: 'open' | 'closed';
+  status: 'open' | 'en_revision' | 'closed';
   start_date: string;
   end_date: string;
   closed_at: string | null;

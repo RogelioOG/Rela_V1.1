@@ -86,6 +86,18 @@ function isRestrictedDoc(docType?: string | null): boolean {
   return RESTRICTED_DOC_TYPES.has(String(docType || '').toUpperCase().trim());
 }
 
+function periodStatusLabel(status: AccountingPeriod['status']): string {
+  if (status === 'open') return 'Abierto';
+  if (status === 'en_revision') return 'En Revisión';
+  return 'Cerrado';
+}
+
+function periodBadgeVariant(status: AccountingPeriod['status']): 'green' | 'blue' | 'gray' {
+  if (status === 'open') return 'green';
+  if (status === 'en_revision') return 'blue';
+  return 'gray';
+}
+
 export default function AsientosPage() {
   const { activeOrg, isOrgAdmin } = useOrg();
   const { profile } = useAuth();
@@ -135,6 +147,7 @@ export default function AsientosPage() {
   const [closePrevious, setClosePrevious] = useState(true);
   const [periodSaving, setPeriodSaving] = useState(false);
   const [closeTargetPeriod, setCloseTargetPeriod] = useState<AccountingPeriod | null>(null);
+  const [closeTargetMode, setCloseTargetMode] = useState<'review' | 'closed'>('closed');
 
   const canManagePeriods = isOrgAdmin || profile?.role === 'master';
 
@@ -189,6 +202,17 @@ export default function AsientosPage() {
   }
 
   const activePeriod = periods.find(p => p.id === activePeriodId);
+  const openPeriods = periods.filter(p => p.status === 'open');
+
+  function isOpenForPosting(dateStr: string): boolean {
+    return openPeriods.some(p => dateStr >= p.start_date && dateStr <= p.end_date);
+  }
+
+  function isPeriodLockedForDate(dateStr: string): boolean {
+    return periods.some(
+      p => p.status !== 'open' && dateStr >= p.start_date && dateStr <= p.end_date
+    );
+  }
 
   async function ensureDocs(): Promise<AccountingDocument[]> {
     if (!activeOrg) return [];
@@ -234,14 +258,14 @@ export default function AsientosPage() {
   }
 
   function isPeriodClosedForDate(dateStr: string): boolean {
-    return periods.some(p => p.status === 'closed' && dateStr >= p.start_date && dateStr <= p.end_date);
+    return isPeriodLockedForDate(dateStr);
   }
 
   function openEdit(je: JournalEntry & { journal_lines?: JournalLine[] }) {
     if (isRestrictedDoc(je.document_type)) return;
     if (isPeriodClosedForDate(je.date)) {
       setError(
-        'No se puede editar el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+        'No se puede editar el asiento: pertenece a un periodo contable cerrado o en revisión. Reabra el periodo o registre un asiento de reversión.'
       );
       return;
     }
@@ -291,10 +315,9 @@ export default function AsientosPage() {
       return;
     }
 
-    const closed = await checkPeriodClosed(form.date);
-    if (closed) {
+    if (!isOpenForPosting(form.date)) {
       setPeriodError(
-        'No se pueden crear ni editar asientos en un periodo cerrado. Abra o cree un nuevo periodo.'
+        'La fecha está fuera de los periodos abiertos. No se pueden registrar asientos en esa fecha.'
       );
       setSaving(false);
       return;
@@ -331,11 +354,11 @@ export default function AsientosPage() {
     }
 
     if (editingId) {
-      // Verificación en caliente: el periodo pudo cerrarse mientras el modal estaba abierto
-      const closedNow = await checkPeriodClosed(form.date);
-      if (closedNow) {
+      // Verificación en caliente: el periodo pudo cambiar mientras el modal estaba abierto
+      const openNow = isOpenForPosting(form.date);
+      if (!openNow) {
         setPeriodError(
-          'No se pueden crear ni editar asientos en un periodo cerrado. Abra o cree un nuevo periodo.'
+          'La fecha está fuera de los periodos abiertos. No se pueden registrar asientos en esa fecha.'
         );
         setSaving(false);
         return;
@@ -431,7 +454,7 @@ export default function AsientosPage() {
     if (!voidTarget || isRestrictedDoc(voidTarget.document_type)) return;
     if (isPeriodClosedForDate(voidTarget.date)) {
       setError(
-        'No se puede anular el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+        'No se puede anular el asiento: pertenece a un periodo contable cerrado o en revisión. Reabra el periodo o registre un asiento de reversión.'
       );
       setVoidTarget(null);
       return;
@@ -469,7 +492,7 @@ export default function AsientosPage() {
     if (!deleteTarget || isRestrictedDoc(deleteTarget.document_type)) return;
     if (isPeriodClosedForDate(deleteTarget.date)) {
       setError(
-        'No se puede eliminar el asiento: pertenece a un periodo contable cerrado. Reabra el periodo o registre un asiento de reversión.'
+        'No se puede eliminar el asiento: pertenece a un periodo contable cerrado o en revisión. Reabra el periodo o registre un asiento de reversión.'
       );
       setDeleteTarget(null);
       return;
@@ -541,8 +564,8 @@ export default function AsientosPage() {
     await supabase
       .from('accounting_periods')
       .update({
-        status: 'closed',
-        closed_at: new Date().toISOString(),
+        status: closeTargetMode === 'review' ? 'en_revision' : 'closed',
+        closed_at: closeTargetMode === 'review' ? null : new Date().toISOString(),
       })
       .eq('id', closeTargetPeriod.id);
     setCloseTargetPeriod(null);
@@ -569,8 +592,6 @@ export default function AsientosPage() {
   );
 
   const filteredEntries = useMemo(() => {
-    if (!hasActiveFilter) return [];
-
     const q = filterSearch.trim().toLowerCase();
 
     return entries.filter(je => {
@@ -648,11 +669,22 @@ export default function AsientosPage() {
           <Badge variant="green">Abierto</Badge>
         </div>
       )}
-      {!activePeriod && periods.length > 0 && (
+      {!activePeriod && openPeriods.length > 0 && (
+        <div className="mb-4 flex items-center gap-3 p-3 rounded-lg bg-blue-50 border border-blue-200">
+          <Calendar className="w-5 h-5 text-blue-600" />
+          <div className="flex-1">
+            <p className="text-sm font-medium text-blue-900">Periodos abiertos disponibles</p>
+            <p className="text-xs text-blue-600">
+              Solo se pueden registrar asientos con fecha dentro de un periodo abierto.
+            </p>
+          </div>
+        </div>
+      )}
+      {!activePeriod && openPeriods.length === 0 && periods.length > 0 && (
         <div className="mb-4 flex items-center gap-3 p-3 rounded-lg bg-yellow-50 border border-yellow-200">
           <AlertTriangle className="w-5 h-5 text-yellow-600" />
           <p className="text-sm text-yellow-800">
-            No hay un periodo abierto. Seleccione o cree un periodo para registrar asientos.
+            No hay un periodo abierto. No se pueden registrar asientos hasta que se abra o reabra un periodo.
           </p>
         </div>
       )}
@@ -695,7 +727,7 @@ export default function AsientosPage() {
               <option value="">Seleccione un periodo...</option>
               {periods.map(p => (
                 <option key={p.id} value={p.id}>
-                  {p.label} {p.status === 'closed' ? '(Cerrado)' : '(Abierto)'}
+                  {p.label} ({periodStatusLabel(p.status)})
                 </option>
               ))}
             </select>
@@ -754,23 +786,8 @@ export default function AsientosPage() {
         </div>
       </Card>
 
-      {/* Tabla de documentos: solo se muestra cargada cuando hay filtro activo */}
-      {!hasActiveFilter ? (
-        <Card>
-          <div className="text-center py-14 px-6">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-50 mb-3">
-              <Search className="w-7 h-7 text-blue-600" />
-            </div>
-            <p className="text-sm font-medium text-gray-700">
-              Aplique al menos un filtro para cargar los documentos contables
-            </p>
-            <p className="text-xs text-gray-500 mt-1">
-              Seleccione un tipo de documento (CC, RC, NC, ND, NT u otros), periodo, rango de fechas o número/descripción.
-            </p>
-          </div>
-        </Card>
-      ) : (
-        <Card>
+      {/* Tabla de documentos: carga todos los asientos y permite refinar con filtros */}
+      <Card>
           {loading ? (
             <div className="flex items-center justify-center py-20">
               <Loader2 className="w-6 h-6 text-blue-600 animate-spin" />
@@ -780,9 +797,15 @@ export default function AsientosPage() {
               <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gray-100 mb-4">
                 <BookOpen className="w-8 h-8 text-gray-400" />
               </div>
-              <p className="text-gray-500">No hay asientos contables para los filtros seleccionados</p>
+              <p className="text-gray-500">
+                {entries.length === 0
+                  ? 'No hay asientos contables registrados'
+                  : 'No hay asientos contables para los filtros seleccionados'}
+              </p>
               <p className="text-sm text-gray-400 mt-1">
-                Intente con otro tipo de documento, periodo o rango de fechas.
+                {entries.length === 0
+                  ? 'Use "Nuevo Asiento" para registrar el primero.'
+                  : 'Intente con otro tipo de documento, periodo o rango de fechas.'}
               </p>
             </div>
           ) : (
@@ -906,7 +929,6 @@ export default function AsientosPage() {
             </div>
           )}
         </Card>
-      )}
 
       {/* Modal Ver / Imprimir */}
       <Modal
@@ -1323,6 +1345,8 @@ export default function AsientosPage() {
                     <div className="flex items-center gap-3">
                       {p.status === 'closed' ? (
                         <Lock className="w-4 h-4 text-gray-400" />
+                      ) : p.status === 'en_revision' ? (
+                        <Eye className="w-4 h-4 text-blue-500" />
                       ) : (
                         <Unlock className="w-4 h-4 text-green-500" />
                       )}
@@ -1335,19 +1359,34 @@ export default function AsientosPage() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge variant={p.status === 'open' ? 'green' : 'gray'}>
-                        {p.status === 'open' ? 'Abierto' : 'Cerrado'}
+                      <Badge variant={periodBadgeVariant(p.status)}>
+                        {periodStatusLabel(p.status)}
                       </Badge>
                       {canManagePeriods && p.status === 'open' && (
                         <button
                           type="button"
-                          onClick={() => setCloseTargetPeriod(p)}
+                          onClick={() => {
+                            setCloseTargetMode('review');
+                            setCloseTargetPeriod(p);
+                          }}
+                          className="text-xs text-blue-600 hover:text-blue-700 font-medium px-2 py-1"
+                        >
+                          En Revisión
+                        </button>
+                      )}
+                      {canManagePeriods && p.status === 'open' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCloseTargetMode('closed');
+                            setCloseTargetPeriod(p);
+                          }}
                           className="text-xs text-red-600 hover:text-red-700 font-medium px-2 py-1"
                         >
                           Cerrar
                         </button>
                       )}
-                      {canManagePeriods && p.status === 'closed' && (
+                      {canManagePeriods && p.status !== 'open' && (
                         <button
                           type="button"
                           onClick={() => handleReopenPeriod(p)}
@@ -1369,7 +1408,7 @@ export default function AsientosPage() {
       <Modal
         open={!!closeTargetPeriod}
         onClose={() => setCloseTargetPeriod(null)}
-        title="Cerrar Periodo"
+        title={closeTargetMode === 'review' ? 'Poner Periodo en Revisión' : 'Cerrar Periodo'}
         size="sm"
       >
         {closeTargetPeriod && (
@@ -1378,10 +1417,14 @@ export default function AsientosPage() {
               <AlertTriangle className="w-5 h-5 text-yellow-600 mt-0.5 flex-shrink-0" />
               <div>
                 <p className="text-sm font-medium text-yellow-800">
-                  ¿Cerrar el periodo {closeTargetPeriod.label}?
+                  {closeTargetMode === 'review'
+                    ? `¿Poner en revisión el periodo ${closeTargetPeriod.label}?`
+                    : `¿Cerrar el periodo ${closeTargetPeriod.label}?`}
                 </p>
                 <p className="text-xs text-yellow-700 mt-1">
-                  Al cerrar el periodo, no se podrán crear ni editar asientos con fechas dentro de este rango.
+                  {closeTargetMode === 'review'
+                    ? 'En revisión, no se podrán crear ni editar asientos con fechas dentro de este rango hasta que se reabra.'
+                    : 'Al cerrar el periodo, no se podrán crear ni editar asientos con fechas dentro de este rango. Podrá reabrirlo desde esta pantalla si es necesario.'}
                 </p>
               </div>
             </div>
@@ -1390,7 +1433,15 @@ export default function AsientosPage() {
                 Cancelar
               </Button>
               <Button variant="danger" onClick={handleClosePeriod}>
-                <Lock className="w-4 h-4" /> Sí, Cerrar Periodo
+                {closeTargetMode === 'review' ? (
+                  <>
+                    <Eye className="w-4 h-4" /> Sí, Poner en Revisión
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4" /> Sí, Cerrar Periodo
+                  </>
+                )}
               </Button>
             </div>
           </div>
