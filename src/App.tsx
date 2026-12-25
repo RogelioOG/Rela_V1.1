@@ -26,6 +26,7 @@ import AsientosPage from '@/pages/AsientosPage';
 import SupplierBillsPage from '@/pages/SupplierBillsPage';
 import ReportesPage from '@/pages/ReportesPage';
 import TesoreriaPage from '@/pages/TesoreriaPage';
+import PresupuestoPage from '@/pages/PresupuestoPage';
 import { PortfolioReportsTab } from '@/components/portfolio/PortfolioReportsTab';
 import { Loader2 } from 'lucide-react';
 import { NoOrgSelected } from '@/components/shared';
@@ -134,6 +135,7 @@ function App() {
           <Route path="/proveedores" element={<ProtectedRoute><OrgAdminRoute><SupplierBillsPage /></OrgAdminRoute></ProtectedRoute>} />
           <Route path="/reportes" element={<ProtectedRoute><OrgAdminRoute><ReportesPage /></OrgAdminRoute></ProtectedRoute>} />
           <Route path="/tesoreria" element={<ProtectedRoute><OrgAdminRoute><TesoreriaPage /></OrgAdminRoute></ProtectedRoute>} />
+          <Route path="/presupuesto" element={<ProtectedRoute><OrgAdminRoute><PresupuestoPage /></OrgAdminRoute></ProtectedRoute>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
